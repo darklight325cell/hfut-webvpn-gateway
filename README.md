@@ -1,5 +1,7 @@
 # HFUT WebVPN 本地模型网关
 
+[![test](https://github.com/darklight325cell/hfut-webvpn-gateway/actions/workflows/test.yml/badge.svg)](https://github.com/darklight325cell/hfut-webvpn-gateway/actions/workflows/test.yml)
+
 把只能经**合肥工业大学 WebVPN** 访问的 OpenAI 兼容模型服务，变成你电脑上的一个本地地址：
 
 ```
@@ -44,8 +46,8 @@ git clone https://github.com/darklight325cell/hfut-webvpn-gateway.git
    你的校内模型平台的「API 接入」页面一般会写「OpenAI 兼容 Base URL」，形如 `http://…/v1`。
    合肥工业大学 AI4S 科研一体化平台在「模型服务 → API 与模型接入」页面能看到它。
 2. **填该服务的 API Key**（如果页面给了；没有就直接回车）。
-3. 浏览器会先打开 <https://webvpn.hfut.edu.cn>，请登录（统一认证）。
-   然后按提示按 **F12 → Application（应用）→ Cookies → https://webvpn.hfut.edu.cn → `wengine_vpn_ticketwebvpn_hfut_edu_cn` → 复制 Value**，
+3. 在浏览器打开 <https://webvpn.hfut.edu.cn> 并登录（统一认证）。
+   然后按 **F12 → Application（应用）→ Cookies → https://webvpn.hfut.edu.cn → `wengine_vpn_ticketwebvpn_hfut_edu_cn` → 复制 Value**，
    粘贴回窗口回车。窗口不会显示你粘贴的内容。
 
 看到下面这样就成功了：
