@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { createGateway, toWebvpnUrl } from '../gateway.mjs'
+import { createGateway, normalizeConfig, toWebvpnUrl } from '../gateway.mjs'
 
 const COOKIE = 'wengine_vpn_ticketwebvpn_hfut_edu_cn'
 const LOCAL_KEY = 'test-local-key'
@@ -100,6 +100,11 @@ test('toWebvpnUrl 复现 HFUT 真实的 CAS 加密路径', () => {
   )
   const portUrl = toWebvpnUrl('https://webvpn.hfut.edu.cn', 'https://campus.example:8443/v1/models')
   assert.match(portUrl, /^https:\/\/webvpn\.hfut\.edu\.cn\/https-8443\/[0-9a-f]+\/v1\/models$/)
+})
+
+test('验证码自动识别默认可选关闭，显式 autoCaptcha=true 才开', () => {
+  assert.equal(normalizeConfig({ localApiKey: 'x', upstreams: [] }).webvpn.autoCaptcha, false)
+  assert.equal(normalizeConfig({ localApiKey: 'x', upstreams: [], webvpn: { autoCaptcha: true } }).webvpn.autoCaptcha, true)
 })
 
 test('网关：聚合模型、路由改写、流式透传、ticket 过期后恢复', async (t) => {

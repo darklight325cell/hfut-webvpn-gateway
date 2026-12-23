@@ -77,7 +77,7 @@ async function askCredentials(rl, config) {
   if (config.webvpn.username) return
   console.log('')
   console.log('保存 WebVPN 学号和密码后，会话过期时程序会自动 CAS 登录。')
-  console.log('（验证码会自动识别并填写；识别不了时才回退到弹窗让你输入。不填的话以后只需手动贴 ticket。）')
+  console.log('（验证码默认弹窗让你输入；想自动识别可在 config 里设 webvpn.autoCaptcha=true，可选组件见 README。不填则以后只需手动贴 ticket。）')
   console.log('（账号密码只保存在本机 config.json 里，该文件已在 .gitignore 中，不会上传。）')
   const username = (await rl.question('WebVPN 学号（直接回车 = 不保存，跳过自动登录）：')).trim()
   if (!username) return

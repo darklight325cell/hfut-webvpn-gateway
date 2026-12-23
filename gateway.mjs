@@ -135,6 +135,7 @@ export function normalizeConfig(raw) {
       username: String(webvpn.username ?? ''),
       password: String(webvpn.password ?? ''),
       autoLogin: webvpn.autoLogin !== false,
+      autoCaptcha: webvpn.autoCaptcha === true,
       keepAliveMs: Number(webvpn.keepAliveMs ?? DEFAULTS.keepAliveMs),
       firstByteMs: Number(webvpn.firstByteMs ?? DEFAULTS.firstByteMs),
       streamIdleMs: Number(webvpn.streamIdleMs ?? DEFAULTS.streamIdleMs),
@@ -383,14 +384,16 @@ export function createGateway({ config: rawConfig, stateDir }) {
               username: config.webvpn.username,
               password: config.webvpn.password,
               promptCaptcha: async ({ base64 }) => {
-                try {
-                  const code = recognizeCaptcha(base64, (message) => log(`[CAS] ${message}`))
-                  log(`[CAS] 自动识别验证码：${code}`)
-                  return code
-                } catch (error) {
-                  log(`[CAS] 自动识别失败，改为人工输入：${error instanceof Error ? error.message : String(error)}`)
-                  return promptCaptchaDesktop(base64)
+                if (config.webvpn.autoCaptcha) {
+                  try {
+                    const code = recognizeCaptcha(base64, (message) => log(`[CAS] ${message}`))
+                    log(`[CAS] 自动识别验证码：${code}`)
+                    return code
+                  } catch (error) {
+                    log(`[CAS] 自动识别失败，改为人工输入：${error instanceof Error ? error.message : String(error)}`)
+                  }
                 }
+                return promptCaptchaDesktop(base64)
               },
               log: (message) => log(`[CAS] ${message}`),
             })
@@ -821,6 +824,7 @@ export function createGateway({ config: rawConfig, stateDir }) {
             autoLogin: {
               enabled: config.webvpn.autoLogin,
               configured: Boolean(config.webvpn.username && config.webvpn.password),
+              autoCaptcha: config.webvpn.autoCaptcha,
               inProgress: state.loginInProgress,
               lastAttemptAt: state.lastLoginAttemptAt,
               lastLoginAt: state.lastLoginAt,

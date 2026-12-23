@@ -11,9 +11,19 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-export const DEFAULT_OCR_LIB = join(HERE, '.ocr-lib')
-const PYTHON = process.env.HFUT_PYTHON || (process.platform === 'win32' ? 'python' : 'python3')
+export const DEFAULT_OCR_LIB = join(HERE, 'vendor', 'ocr-lib')
 const LIB = process.env.HFUT_DDDDOCR_LIB || DEFAULT_OCR_LIB
+
+/** 优先用仓库 vendor/python-embed 内置的 Windows Python，找不到再用系统 python。 */
+function getPython() {
+  if (process.env.HFUT_PYTHON) return process.env.HFUT_PYTHON
+  if (process.platform === 'win32') {
+    const bundled = join(HERE, 'vendor', 'python-embed', 'python.exe')
+    if (existsSync(bundled)) return bundled
+    return 'python'
+  }
+  return 'python3'
+}
 
 function pyEnv() {
   return { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' }
@@ -25,7 +35,7 @@ function probeCode() {
 
 export function hasOcr() {
   try {
-    const result = spawnSync(PYTHON, ['-c', probeCode()], { encoding: 'utf8', env: pyEnv(), timeout: 60_000 })
+    const result = spawnSync(getPython(), ['-c', probeCode()], { encoding: 'utf8', env: pyEnv(), timeout: 60_000 })
     return result.status === 0 && String(result.stdout || '').includes('OCR_OK')
   } catch {
     return false
@@ -41,7 +51,7 @@ export function ensureOcr(install = true, log = () => {}) {
   try {
     log('首次自动识别验证码：正在安装 ddddocr（约 300 MB，可能花一两分钟）…')
     const result = spawnSync(
-      PYTHON,
+      getPython(),
       ['-m', 'pip', 'install', '--disable-pip-version-check', '--quiet', '--target', LIB, 'ddddocr'],
       { encoding: 'utf8', env: pyEnv(), timeout: 300_000 },
     )
@@ -74,7 +84,7 @@ export function recognizeCaptcha(base64, log = () => {}) {
       'ocr = ddddocr.DdddOcr(show_ad=False)',
       "print(ocr.classification(open(sys.argv[1], 'rb').read()))",
     ].join('\n')
-    const result = spawnSync(PYTHON, ['-c', code, image], { encoding: 'utf8', env: pyEnv(), timeout: 60_000 })
+    const result = spawnSync(getPython(), ['-c', code, image], { encoding: 'utf8', env: pyEnv(), timeout: 60_000 })
     if (result.status !== 0) throw new Error(`OCR 进程失败：${String(result.stderr || result.error || '').slice(-200)}`)
     const text = String(result.stdout || '').replace(/[^0-9A-Za-z]/g, '')
     if (!text) throw new Error('OCR 没有识别出字符')
