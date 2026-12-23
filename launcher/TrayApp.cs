@@ -502,9 +502,14 @@ namespace HfutWebVpnGateway
                 psi.RedirectStandardError = true;
                 psi.StandardOutputEncoding = Encoding.UTF8;
                 psi.StandardErrorEncoding = Encoding.UTF8;
-                psi.EnvironmentVariables["HFUT_GATEWAY_CONFIG"] = _configPath;
-                psi.EnvironmentVariables["HFUT_DATA_DIR"] = _dataDir;
-                psi.EnvironmentVariables["HFUT_CAPTCHA_EXE"] = Application.ExecutablePath;
+                // Do not touch psi.EnvironmentVariables here: .NET Framework copies the
+                // inherited environment into a case-insensitive StringDictionary, which
+                // throws "已添加项。字典中的关键字:NO_PROXY" on Windows installs that have both
+                // NO_PROXY and no_proxy. Setting the variables on this process lets the
+                // child inherit them without that dictionary copy.
+                Environment.SetEnvironmentVariable("HFUT_GATEWAY_CONFIG", _configPath);
+                Environment.SetEnvironmentVariable("HFUT_DATA_DIR", _dataDir);
+                Environment.SetEnvironmentVariable("HFUT_CAPTCHA_EXE", Application.ExecutablePath);
 
                 Process proc = new Process();
                 proc.StartInfo = psi;
