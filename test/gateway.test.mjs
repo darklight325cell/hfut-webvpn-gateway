@@ -279,3 +279,151 @@ test('端口自适应：配置的端口被占用时自动用下一个，并写 r
   await gateway.stop()
   assert.equal(existsSync(join(dir, 'runtime.json')), false)
 })
+
+test('Web 控制台、安全隔离、配置热更新、模型发现与测试对话', async (t) => {
+  const mock = await createMock()
+  const dir = mkdtempSync(join(tmpdir(), 'hfut-gw-ui-'))
+  const configPath = join(dir, 'config.json')
+  const gateway = createGateway({
+    stateDir: dir,
+    configPath,
+    config: {
+      localApiKey: LOCAL_KEY,
+      listen: { host: '127.0.0.1', port: 0 },
+      webvpn: {
+        baseUrl: mock.url,
+        cookieName: COOKIE,
+        username: '20240001',
+        password: 'super-secret-password',
+        autoLogin: false,
+        keepAliveMs: 0,
+        heartbeatTimeoutMs: 2000,
+        modelsTimeoutMs: 2000,
+      },
+      upstreams: [],
+    },
+  })
+  t.after(async () => {
+    await gateway.stop().catch(() => {})
+    await new Promise((resolve) => mock.server.close(resolve))
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const { port } = await gateway.start()
+  const base = `http://127.0.0.1:${port}`
+  const runtime = JSON.parse(readFileSync(join(dir, 'runtime.json'), 'utf8'))
+  assert.equal(runtime.uiToken, gateway.uiToken)
+  assert.equal(runtime.uiUrl, `${base}/ui`)
+
+  // GET /ui 返回 HTML 与安全响应头；伪造 Host 头被拒绝
+  let r = await fetch(`${base}/ui`)
+  assert.equal(r.status, 200)
+  assert.match(r.headers.get('content-type') ?? '', /text\/html/)
+  assert.equal(r.headers.get('x-frame-options'), 'DENY')
+  const html = await r.text()
+  assert.ok(html.includes('HFUT WebVPN'))
+
+  const badHostStatus = await new Promise((resolve, reject) => {
+    const req = http.request({
+      host: '127.0.0.1',
+      port,
+      path: '/ui',
+      method: 'GET',
+      headers: { host: 'evil.example' },
+    }, (res) => { res.resume(); resolve(res.statusCode) })
+    req.on('error', reject)
+    req.end()
+  })
+  assert.equal(badHostStatus, 403)
+
+  // 跨站 Origin 访问管理接口被拒绝
+  r = await fetch(`${base}/__gateway/config`, {
+    headers: { authorization: `Bearer ${gateway.uiToken}`, origin: 'https://evil.example' },
+  })
+  assert.equal(r.status, 403)
+
+  // uiToken 可以访问 /__gateway/*，但绝不能访问 /v1/*
+  r = await fetch(`${base}/v1/models`, {
+    headers: { authorization: `Bearer ${gateway.uiToken}` },
+  })
+  assert.equal(r.status, 401)
+  r = await fetch(`${base}/v1/chat/completions`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${gateway.uiToken}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'm1', messages: [{ role: 'user', content: 'hi' }] }),
+  })
+  assert.equal(r.status, 401)
+
+  const uiAuth = { authorization: `Bearer ${gateway.uiToken}`, 'content-type': 'application/json' }
+
+  // GET /__gateway/config 不泄露密码明文，返回 hasPassword: true
+  r = await fetch(`${base}/__gateway/config`, { headers: uiAuth })
+  assert.equal(r.status, 200)
+  const cfgBefore = await r.json()
+  assert.equal(cfgBefore.webvpn.hasPassword, true)
+  assert.equal('password' in cfgBefore.webvpn, false)
+  assert.ok(!JSON.stringify(cfgBefore).includes('super-secret-password'))
+
+  // GET /__gateway/status 含新增字段
+  r = await fetch(`${base}/__gateway/status`, { headers: uiAuth })
+  assert.equal(r.status, 200)
+  const statusBefore = await r.json()
+  assert.equal(statusBefore.configured, false)
+  assert.equal(statusBefore.baseUrl, `${base}/v1`)
+  assert.equal(statusBefore.dataDir, dir)
+  assert.equal(typeof statusBefore.ocrAvailable, 'boolean')
+
+  // POST /__gateway/config 热更新上游且不覆盖未传的密码
+  await gateway.setTicket('ticket-1')
+  r = await fetch(`${base}/__gateway/config`, {
+    method: 'POST',
+    headers: uiAuth,
+    body: JSON.stringify({
+      connect: true,
+      webvpn: { username: '20240002' },
+      upstreams: [
+        { id: 'campus', name: '校内测试', baseUrl: 'https://campus.example/a/v1', via: 'webvpn', apiKey: 'key-a', models: [] },
+      ],
+    }),
+  })
+  assert.equal(r.status, 200)
+  const updated = await r.json()
+  assert.equal(updated.ok, true)
+  assert.equal(updated.config.webvpn.username, '20240002')
+  assert.equal(updated.config.webvpn.hasPassword, true)
+  assert.equal(gateway.config.webvpn.password, 'super-secret-password')
+  assert.ok(updated.discoveredModels.includes('m1'))
+
+  // 确认配置已原子落盘且可正常发起对话
+  const saved = JSON.parse(readFileSync(configPath, 'utf8'))
+  assert.equal(saved.upstreams.length, 1)
+  assert.equal(saved.webvpn.password, 'super-secret-password')
+
+  // POST /__gateway/discover
+  r = await fetch(`${base}/__gateway/discover`, { method: 'POST', headers: uiAuth })
+  assert.equal(r.status, 200)
+  const disc = await r.json()
+  assert.deepEqual(disc.models, ['m1', 'ax', 'shared'])
+
+  // POST /__gateway/test-chat
+  r = await fetch(`${base}/__gateway/test-chat`, {
+    method: 'POST',
+    headers: uiAuth,
+    body: JSON.stringify({ model: 'm1' }),
+  })
+  assert.equal(r.status, 200)
+  const chatResult = await r.json()
+  assert.equal(chatResult.ok, true)
+  assert.equal(chatResult.reply, 'pong')
+  assert.equal(typeof chatResult.latencyMs, 'number')
+
+  // clearPassword=true 可以清空密码
+  r = await fetch(`${base}/__gateway/config`, {
+    method: 'POST',
+    headers: uiAuth,
+    body: JSON.stringify({ webvpn: { clearPassword: true } }),
+  })
+  assert.equal(r.status, 200)
+  const cleared = await r.json()
+  assert.equal(cleared.config.webvpn.hasPassword, false)
+  assert.equal(gateway.config.webvpn.password, '')
+})

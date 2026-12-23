@@ -1,0 +1,1116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HFUT WebVPN 本地模型网关</title>
+<style>
+  :root {
+    --bg: #f3f6fb;
+    --card: #ffffff;
+    --text: #162033;
+    --muted: #5a6b84;
+    --border: #dfe6f0;
+    --primary: #1668dc;
+    --primary-hover: #0e55ba;
+    --primary-soft: #eef5ff;
+    --ok: #12805c;
+    --ok-bg: #e7f6f0;
+    --warn: #9a6700;
+    --warn-bg: #fff6dc;
+    --danger: #b42318;
+    --danger-bg: #feeceb;
+    --info: #175cd3;
+    --info-bg: #eff8ff;
+    --shadow: 0 2px 12px rgba(22, 32, 51, 0.06);
+    --radius: 14px;
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Cascadia Mono", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.55;
+  }
+  .wrap {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 18px 18px 28px;
+  }
+  .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #1668dc, #0b4db0);
+    color: #fff;
+    font-weight: 700;
+    font-size: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 4px 10px rgba(22, 104, 220, 0.25);
+    flex-shrink: 0;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 18px;
+    line-height: 1.25;
+  }
+  .brand .sub {
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .top-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .pill .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+  .pill.ok { background: var(--ok-bg); color: var(--ok); }
+  .pill.warn { background: var(--warn-bg); color: var(--warn); }
+  .pill.info { background: var(--info-bg); color: var(--info); }
+  .pill.danger { background: var(--danger-bg); color: var(--danger); }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 18px;
+    margin-bottom: 14px;
+    box-shadow: var(--shadow);
+  }
+  .card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .card h2 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 700;
+  }
+  .step-tag {
+    display: inline-block;
+    background: var(--primary-soft);
+    color: var(--primary);
+    font-size: 12px;
+    font-weight: 700;
+    padding: 1px 8px;
+    border-radius: 999px;
+    margin-right: 6px;
+  }
+  .muted { color: var(--muted); font-size: 12.5px; }
+  .hint { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+
+  label.field-label {
+    display: block;
+    font-weight: 600;
+    font-size: 13px;
+    margin-bottom: 5px;
+  }
+  .field { margin-bottom: 12px; }
+  .row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .row > input, .row > select { flex: 1; min-width: 0; }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  @media (max-width: 540px) {
+    .grid-2 { grid-template-columns: 1fr; }
+  }
+  input[type="text"],
+  input[type="password"],
+  input[type="url"],
+  select,
+  textarea {
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid #cbd5e1;
+    border-radius: 9px;
+    font-size: 13.5px;
+    font-family: inherit;
+    color: var(--text);
+    background: #fff;
+    outline: none;
+    transition: border-color 0.15s, box-shadow 0.15s;
+  }
+  input.mono { font-family: var(--mono); font-size: 13px; }
+  input:focus, select:focus, textarea:focus {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(22, 104, 220, 0.12);
+  }
+  input[readonly] { background: #f8fafc; }
+
+  button, a.btn-link {
+    appearance: none;
+    border: 1px solid var(--border);
+    background: #fff;
+    color: var(--text);
+    padding: 8px 13px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    font-family: inherit;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    white-space: nowrap;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  button:hover:not(:disabled), a.btn-link:hover { background: #f1f5f9; }
+  button:disabled { opacity: 0.55; cursor: not-allowed; }
+  button.primary {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+  }
+  button.primary:hover:not(:disabled) { background: var(--primary-hover); }
+  button.ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--muted);
+    padding: 6px 8px;
+  }
+  button.ghost:hover:not(:disabled) { background: #eef2f7; color: var(--text); }
+  button.sm { padding: 5px 10px; font-size: 12px; border-radius: 8px; }
+  button.danger-text { color: var(--danger); }
+
+  .tabs {
+    display: inline-flex;
+    background: #eef2f7;
+    border-radius: 10px;
+    padding: 3px;
+    margin-bottom: 12px;
+  }
+  .tabs button {
+    border: none;
+    background: transparent;
+    padding: 6px 14px;
+    border-radius: 8px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .tabs button.active {
+    background: #fff;
+    color: var(--primary);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+  }
+
+  .models {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin: 8px 0 4px;
+  }
+  .model-chip {
+    border: 1px solid #d0def3;
+    background: var(--primary-soft);
+    color: #0e4a9e;
+    border-radius: 999px;
+    padding: 4px 10px;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .model-chip:hover { background: #dceaff; }
+  .model-chip.selected {
+    background: var(--primary);
+    color: #fff;
+    border-color: var(--primary);
+  }
+
+  .banner {
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 13px;
+    margin-top: 10px;
+  }
+  .banner.ok { background: var(--ok-bg); color: var(--ok); border: 1px solid #b7e4d3; }
+  .banner.err { background: var(--danger-bg); color: var(--danger); border: 1px solid #f7c7c3; }
+  .banner.info { background: var(--info-bg); color: var(--info); border: 1px solid #c7e0ff; }
+  .banner.warn { background: var(--warn-bg); color: var(--warn); border: 1px solid #f5dfa2; }
+
+  .divider {
+    height: 1px;
+    background: var(--border);
+    margin: 14px 0;
+  }
+  details.adv {
+    margin-top: 10px;
+    border: 1px dashed var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: #fafcff;
+  }
+  details.adv summary {
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+    color: var(--muted);
+    user-select: none;
+  }
+  .upstream-item {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+    margin-top: 10px;
+    background: #fff;
+  }
+  .upstream-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 8px;
+  }
+  .ticket-steps {
+    margin: 8px 0 10px;
+    padding-left: 18px;
+    font-size: 12.5px;
+    color: var(--muted);
+  }
+  .ticket-steps li { margin-bottom: 3px; }
+  .ticket-steps code {
+    font-family: var(--mono);
+    background: #eef2f7;
+    color: var(--text);
+    padding: 1px 4px;
+    border-radius: 4px;
+    font-size: 12px;
+  }
+  .checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 6px;
+  }
+  .checkbox-row input { width: auto; }
+  .footer-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 4px 2px 0;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .path-mono { font-family: var(--mono); word-break: break-all; }
+  .hidden { display: none !important; }
+  .toast {
+    position: fixed;
+    left: 50%;
+    bottom: 20px;
+    transform: translateX(-50%);
+    background: #162033;
+    color: #fff;
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-size: 13px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.2);
+    z-index: 999;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s;
+  }
+  .toast.show { opacity: 1; }
+  .result-box {
+    margin-top: 8px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    font-size: 12.5px;
+    background: #f8fafc;
+    border: 1px solid var(--border);
+  }
+  .result-box.ok { background: var(--ok-bg); border-color: #b7e4d3; color: #0e5a42; }
+  .result-box.err { background: var(--danger-bg); border-color: #f7c7c3; color: var(--danger); }
+  .unlock-card {
+    max-width: 440px;
+    margin: 60px auto;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="unlockView" class="card unlock-card hidden">
+    <div class="brand" style="margin-bottom: 12px;">
+      <div class="logo">H</div>
+      <div>
+        <h1>HFUT WebVPN 本地模型网关</h1>
+        <div class="sub">需要安全凭证才能打开控制台</div>
+      </div>
+    </div>
+    <p class="muted" style="margin: 0 0 12px;">
+      请从右下角系统托盘图标双击（或右键 →「打开控制台」）进入；如果使用命令行启动，也可以粘贴 <code>config.json</code> 里的 <code>localApiKey</code>。
+    </p>
+    <div class="row">
+      <input id="unlockInput" type="password" class="mono" placeholder="输入 localApiKey（hfut-...）">
+      <button id="unlockBtn" class="primary">解锁</button>
+    </div>
+    <div id="unlockMsg" class="banner err hidden"></div>
+  </div>
+
+  <div id="mainView" class="hidden">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo">H</div>
+        <div>
+          <h1>HFUT WebVPN 本地模型网关</h1>
+          <div class="sub" id="subLine">仅监听本机回环地址 · 零第三方依赖</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span id="statusPill" class="pill info"><span class="dot"></span><span id="statusText">连接中…</span></span>
+        <button id="refreshBtn" class="sm">刷新</button>
+      </div>
+    </header>
+
+    <div id="globalNotice" class="banner hidden" style="margin-top:0; margin-bottom:14px;"></div>
+
+    <!-- 客户端接入卡片（已配置时置顶） -->
+    <section id="clientCard" class="card hidden">
+      <div class="card-head">
+        <h2>客户端接入信息</h2>
+        <div class="row" style="gap:6px;">
+          <button id="copyBothBtn" class="primary sm">一键复制 Base URL 和 API Key</button>
+          <button id="editToggleBtn" class="sm">修改配置</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="baseUrlOut">Base URL（API 地址）</label>
+        <div class="row">
+          <input id="baseUrlOut" type="text" class="mono" readonly>
+          <button id="copyUrlBtn" class="sm">复制</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="apiKeyOut">API Key（本地自动生成）</label>
+        <div class="row">
+          <input id="apiKeyOut" type="password" class="mono" readonly>
+          <button id="toggleKeyBtn" class="sm">显示</button>
+          <button id="copyKeyBtn" class="sm">复制</button>
+        </div>
+      </div>
+
+      <div class="field" style="margin-bottom:6px;">
+        <div class="row" style="justify-content: space-between; margin-bottom: 4px;">
+          <label class="field-label" style="margin:0;">可用模型（点击即可复制模型名）</label>
+          <div class="row" style="gap:6px;">
+            <button id="discoverBtn" class="sm">刷新模型</button>
+            <button id="testChatBtn" class="sm">测试对话</button>
+          </div>
+        </div>
+        <div id="modelsList" class="models"></div>
+        <div id="modelsEmpty" class="muted hidden">暂未获取到模型。请确认已登录 WebVPN，然后点击「刷新模型」。</div>
+        <div id="testResult" class="result-box hidden"></div>
+      </div>
+
+      <div class="hint" style="margin-top:8px;">
+        在 Chatbox / Cherry Studio / LobeChat / Open WebUI / VS Code 插件等客户端中，选择「自定义 OpenAI 兼容」，粘贴上面的 Base URL 和 API Key 即可。
+      </div>
+    </section>
+
+    <!-- 引导 / 配置卡片 -->
+    <section id="configCard" class="card">
+      <div class="card-head">
+        <h2 id="configHeading">首次配置（只需 2 步）</h2>
+        <button id="cancelEditBtn" class="ghost sm hidden">收起</button>
+      </div>
+
+      <div class="field">
+        <label class="field-label" for="primaryBaseUrl"><span class="step-tag">第 1 步</span>校内模型服务 Base URL</label>
+        <input id="primaryBaseUrl" type="url" class="mono" placeholder="例如：http://你的校内模型服务器/v1">
+        <div class="hint">
+          合工大 AI4S 平台请在「模型服务 → API 与模型接入」查看 OpenAI 兼容 Base URL（不是 WebVPN 登录网址）。
+        </div>
+      </div>
+
+      <details class="adv" id="advDetails">
+        <summary>高级 / 多上游设置（可选：改名、填上游 API Key、添加多个服务）</summary>
+        <div id="extraUpstreams" style="margin-top:8px;"></div>
+        <div class="grid-2" style="margin-top:10px;">
+          <div class="field" style="margin-bottom:0;">
+            <label class="field-label" for="primaryName">上游名称</label>
+            <input id="primaryName" type="text" placeholder="校内模型">
+          </div>
+          <div class="field" style="margin-bottom:0;">
+            <label class="field-label" for="primaryVia">连接方式</label>
+            <select id="primaryVia">
+              <option value="webvpn">经 WebVPN 访问（默认）</option>
+              <option value="direct">直连（校园网内网）</option>
+            </select>
+          </div>
+        </div>
+        <div class="field" style="margin-top:10px; margin-bottom:0;">
+          <label class="field-label" for="primaryKey">上游 API Key（经 WebVPN 通常留空）</label>
+          <input id="primaryKey" type="password" class="mono" placeholder="留空表示不修改或不需要">
+          <label class="checkbox-row hidden" id="primaryClearKeyRow">
+            <input type="checkbox" id="primaryClearKey"> 清除已保存的上游 API Key
+          </label>
+        </div>
+        <div style="margin-top:10px;">
+          <button id="addUpstreamBtn" type="button" class="sm">+ 添加更多上游</button>
+        </div>
+      </details>
+
+      <div class="divider"></div>
+
+      <div class="field" style="margin-bottom:8px;">
+        <label class="field-label"><span class="step-tag">第 2 步</span>WebVPN 登录方式</label>
+        <div class="tabs">
+          <button id="tabAutoBtn" type="button" class="active">自动登录（推荐）</button>
+          <button id="tabTicketBtn" type="button">手动粘贴 Ticket</button>
+        </div>
+
+        <div id="tabAutoPane">
+          <div class="grid-2">
+            <div>
+              <label class="field-label" for="casUser">HFUT 学号</label>
+              <input id="casUser" type="text" autocomplete="username" placeholder="例如：2024xxxxxx">
+            </div>
+            <div>
+              <label class="field-label" for="casPass">WebVPN 密码</label>
+              <input id="casPass" type="password" autocomplete="current-password" placeholder="输入统一认证密码">
+            </div>
+          </div>
+          <label class="checkbox-row hidden" id="clearPassRow">
+            <input type="checkbox" id="clearPass"> 清除已保存的密码
+          </label>
+          <div class="hint">
+            账号密码仅保存在你自己的电脑上（不会上传）。会话过期时会自动打开无头浏览器重新登录；遇到图片验证码会弹窗让你输入。
+          </div>
+          <div id="ocrRow" class="hidden">
+            <label class="checkbox-row">
+              <input type="checkbox" id="autoCaptchaChk"> 启用可选 ddddocr 自动识别验证码（已检测到本地组件）
+            </label>
+          </div>
+        </div>
+
+        <div id="tabTicketPane" class="hidden">
+          <div class="row" style="margin-bottom:6px;">
+            <a class="btn-link sm" href="https://webvpn.hfut.edu.cn" target="_blank" rel="noopener noreferrer">打开 HFUT WebVPN 登录</a>
+            <span class="muted">适合不想在本机保存密码的情况</span>
+          </div>
+          <ol class="ticket-steps">
+            <li>在浏览器中登录 <code>https://webvpn.hfut.edu.cn</code>；</li>
+            <li>按 <code>F12</code> → 应用（Application）→ Cookie → <code>https://webvpn.hfut.edu.cn</code>；</li>
+            <li>复制 <code>wengine_vpn_ticketwebvpn_hfut_edu_cn</code> 的值，粘贴到下方。</li>
+          </ol>
+          <div class="row">
+            <input id="ticketInput" type="password" class="mono" placeholder="粘贴 ticket 值或整段 Cookie">
+            <button id="saveTicketBtn" type="button">验证并保存 Ticket</button>
+          </div>
+          <div id="ticketMsg" class="banner hidden"></div>
+        </div>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="row" style="justify-content: space-between; flex-wrap: wrap;">
+        <button id="saveConnectBtn" type="button" class="primary">保存并连接</button>
+        <button id="reloginBtn" type="button" class="sm hidden">重新登录 WebVPN</button>
+      </div>
+      <div id="saveMsg" class="banner hidden"></div>
+    </section>
+
+    <footer class="footer-bar">
+      <div>数据目录：<span id="dataDirOut" class="path-mono">-</span></div>
+      <div>关闭窗口不会停止网关 · 右键右下角托盘图标可退出或开关开机自启</div>
+    </footer>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+(() => {
+  const TOKEN_KEY = 'hfut_ui_token';
+  let token = '';
+  let lastStatus = null;
+  let lastConfig = null;
+  let selectedModel = '';
+  let formDirty = false;
+  let configExpanded = false;
+  let extraUpstreams = [];
+  let toastTimer = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  function extractTokenFromHash() {
+    const hash = location.hash || '';
+    if (!hash.startsWith('#')) return;
+    const params = new URLSearchParams(hash.slice(1));
+    const t = params.get('token');
+    if (t) {
+      sessionStorage.setItem(TOKEN_KEY, t);
+      history.replaceState(null, '', '/ui');
+    }
+  }
+
+  function showToast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+
+  async function copyText(text, label) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('已复制' + (label ? ' ' + label : ''));
+      return;
+    } catch {}
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      document.execCommand('copy');
+      showToast('已复制' + (label ? ' ' + label : ''));
+    } catch {
+      showToast('复制失败，请手动选中复制');
+    } finally {
+      document.body.removeChild(ta);
+    }
+  }
+
+  function showBanner(el, kind, text) {
+    if (!text) {
+      el.className = 'banner hidden';
+      el.textContent = '';
+      return;
+    }
+    el.className = 'banner ' + kind;
+    el.textContent = text;
+  }
+
+  async function api(path, options = {}) {
+    const headers = Object.assign({ Authorization: 'Bearer ' + token }, options.headers || {});
+    if (options.body !== undefined) {
+      headers['Content-Type'] = 'application/json';
+    }
+    const res = await fetch(path, {
+      method: options.method || 'GET',
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      cache: 'no-store',
+    });
+    const data = await res.json().catch(() => null);
+    if (res.status === 401) {
+      sessionStorage.removeItem(TOKEN_KEY);
+      token = '';
+      showUnlock('凭证无效或网关已重启，请从托盘重新打开控制台或输入 localApiKey。');
+      throw new Error('unauthorized');
+    }
+    if (!res.ok) {
+      const msg = (data && data.error && data.error.message) || ('请求失败（HTTP ' + res.status + '）');
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  function showUnlock(errText) {
+    $('mainView').classList.add('hidden');
+    $('unlockView').classList.remove('hidden');
+    showBanner($('unlockMsg'), errText ? 'err' : '', errText || '');
+  }
+
+  function showMain() {
+    $('unlockView').classList.add('hidden');
+    $('mainView').classList.remove('hidden');
+  }
+
+  function updateStatusUI(status) {
+    lastStatus = status;
+    const configured = Boolean(status.configured);
+    const s = status.session || {};
+    const auto = s.autoLogin || {};
+    const pill = $('statusPill');
+    const st = $('statusText');
+    const notice = $('globalNotice');
+
+    if (auto.inProgress) {
+      pill.className = 'pill warn';
+      st.textContent = '自动登录中（请看验证码弹窗）';
+      showBanner(notice, 'warn', '正在后台执行 CAS 登录；如果弹出验证码小窗，请输入图片里的验证码。');
+    } else if (!configured) {
+      pill.className = 'pill warn';
+      st.textContent = '待配置';
+      showBanner(notice, '', '');
+    } else if (s.status === 'ok') {
+      pill.className = 'pill ok';
+      st.textContent = '运行中 · 已登录' + (s.username ? '（' + s.username + '）' : '');
+      showBanner(notice, '', '');
+    } else if (s.status === 'expired') {
+      pill.className = 'pill danger';
+      st.textContent = 'WebVPN 会话已过期';
+      showBanner(notice, 'err', 'WebVPN 登录已过期。' + (auto.configured ? '请点击下方「重新登录 WebVPN」。' : '请点击「修改配置」重新粘贴 Ticket 或填写账号密码。'));
+    } else {
+      const allDirect = Array.isArray(status.upstreams) && status.upstreams.length > 0 && status.upstreams.every((u) => u.via === 'direct');
+      if (allDirect) {
+        pill.className = 'pill ok';
+        st.textContent = '运行中 · 直连模式';
+        showBanner(notice, '', '');
+      } else {
+        pill.className = 'pill warn';
+        st.textContent = '尚未登录 WebVPN';
+        showBanner(notice, 'info', '配置已保存，还需完成一次 WebVPN 登录才能获取模型列表。');
+      }
+    }
+
+    $('baseUrlOut').value = status.baseUrl || ('http://127.0.0.1:' + status.port + '/v1');
+    $('dataDirOut').textContent = status.dataDir || '-';
+    $('ocrRow').classList.toggle('hidden', !status.ocrAvailable);
+    $('reloginBtn').classList.toggle('hidden', !auto.configured);
+
+    if (configured) {
+      $('clientCard').classList.remove('hidden');
+      $('configHeading').textContent = '修改配置';
+      $('cancelEditBtn').classList.remove('hidden');
+      $('configCard').classList.toggle('hidden', !configExpanded);
+    } else {
+      $('clientCard').classList.add('hidden');
+      $('configHeading').textContent = '首次配置（只需 2 步）';
+      $('cancelEditBtn').classList.add('hidden');
+      $('configCard').classList.remove('hidden');
+    }
+
+    renderModels(status);
+  }
+
+  function renderModels(status) {
+    const set = new Set();
+    for (const u of (status.upstreams || [])) {
+      for (const m of (u.configuredModels || [])) set.add(m);
+    }
+    for (const m of (status.discoveredModels || [])) set.add(m);
+    const list = [...set];
+    const container = $('modelsList');
+    container.innerHTML = '';
+    if (list.length === 0) {
+      $('modelsEmpty').classList.remove('hidden');
+      selectedModel = '';
+      return;
+    }
+    $('modelsEmpty').classList.add('hidden');
+    if (!selectedModel || !set.has(selectedModel)) {
+      selectedModel = list[0];
+    }
+    for (const id of list) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'model-chip' + (id === selectedModel ? ' selected' : '');
+      btn.textContent = id;
+      btn.title = '点击选中并复制模型名';
+      btn.addEventListener('click', () => {
+        selectedModel = id;
+        renderModels(lastStatus);
+        copyText(id, '模型名');
+      });
+      container.appendChild(btn);
+    }
+  }
+
+  function renderExtraUpstreams() {
+    const wrap = $('extraUpstreams');
+    wrap.innerHTML = '';
+    extraUpstreams.forEach((up, idx) => {
+      const box = document.createElement('div');
+      box.className = 'upstream-item';
+      box.innerHTML = `
+        <div class="upstream-head">
+          <strong style="font-size:12.5px;">额外上游 #${idx + 2}</strong>
+          <button type="button" class="ghost sm danger-text" data-remove="${idx}">删除</button>
+        </div>
+        <div class="grid-2">
+          <input type="text" placeholder="名称（如：备用模型）" value="${escapeAttr(up.name)}" data-field="name" data-idx="${idx}">
+          <select data-field="via" data-idx="${idx}">
+            <option value="webvpn"${up.via !== 'direct' ? ' selected' : ''}>经 WebVPN</option>
+            <option value="direct"${up.via === 'direct' ? ' selected' : ''}>直连</option>
+          </select>
+        </div>
+        <div style="margin-top:8px;">
+          <input type="url" class="mono" placeholder="http://.../v1" value="${escapeAttr(up.baseUrl)}" data-field="baseUrl" data-idx="${idx}">
+        </div>
+        <div style="margin-top:8px;">
+          <input type="password" class="mono" placeholder="${up.hasApiKey ? '已保存上游 Key，留空保留' : '上游 API Key（通常留空）'}" value="${escapeAttr(up.apiKey || '')}" data-field="apiKey" data-idx="${idx}">
+        </div>
+      `;
+      wrap.appendChild(box);
+    });
+    wrap.querySelectorAll('[data-remove]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        extraUpstreams.splice(Number(btn.dataset.remove), 1);
+        formDirty = true;
+        renderExtraUpstreams();
+      });
+    });
+    wrap.querySelectorAll('[data-field]').forEach((el) => {
+      el.addEventListener('input', () => {
+        const i = Number(el.dataset.idx);
+        extraUpstreams[i][el.dataset.field] = el.value;
+        formDirty = true;
+      });
+    });
+  }
+
+  function escapeAttr(val) {
+    return String(val == null ? '' : val)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function populateConfigForm(cfg) {
+    lastConfig = cfg;
+    $('apiKeyOut').value = cfg.localApiKey || '';
+    const ups = Array.isArray(cfg.upstreams) ? cfg.upstreams : [];
+    const first = ups[0] || { id: 'campus', name: '校内模型', baseUrl: '', via: 'webvpn', hasApiKey: false };
+    $('primaryBaseUrl').value = first.baseUrl || '';
+    $('primaryName').value = first.name || '校内模型';
+    $('primaryVia').value = first.via === 'direct' ? 'direct' : 'webvpn';
+    $('primaryKey').value = '';
+    $('primaryKey').placeholder = first.hasApiKey ? '已保存上游 API Key（留空保持不变）' : '留空表示不需要';
+    $('primaryClearKeyRow').classList.toggle('hidden', !first.hasApiKey);
+    $('primaryClearKey').checked = false;
+
+    extraUpstreams = ups.slice(1).map((u) => ({
+      id: u.id,
+      name: u.name || u.id,
+      baseUrl: u.baseUrl || '',
+      via: u.via === 'direct' ? 'direct' : 'webvpn',
+      hasApiKey: Boolean(u.hasApiKey),
+      apiKey: '',
+    }));
+    renderExtraUpstreams();
+
+    const w = cfg.webvpn || {};
+    $('casUser').value = w.username || '';
+    $('casPass').value = '';
+    $('casPass').placeholder = w.hasPassword ? '已保存密码（留空保持不变）' : '输入统一认证密码';
+    $('clearPassRow').classList.toggle('hidden', !w.hasPassword);
+    $('clearPass').checked = false;
+    $('autoCaptchaChk').checked = Boolean(w.autoCaptcha);
+    formDirty = false;
+  }
+
+  function setTab(which) {
+    const isAuto = which === 'auto';
+    $('tabAutoBtn').classList.toggle('active', isAuto);
+    $('tabTicketBtn').classList.toggle('active', !isAuto);
+    $('tabAutoPane').classList.toggle('hidden', !isAuto);
+    $('tabTicketPane').classList.toggle('hidden', isAuto);
+  }
+
+  async function refreshAll(forceForm = false) {
+    try {
+      const status = await api('/__gateway/status');
+      updateStatusUI(status);
+      if (forceForm || (!formDirty && !lastConfig)) {
+        const cfg = await api('/__gateway/config');
+        populateConfigForm(cfg);
+      }
+      showMain();
+    } catch (e) {
+      if (e.message !== 'unauthorized') {
+        showBanner($('globalNotice'), 'err', '读取状态失败：' + e.message);
+      }
+    }
+  }
+
+  async function saveAndConnect() {
+    const baseUrl = $('primaryBaseUrl').value.trim().replace(/\/+$/, '');
+    if (!/^https?:\/\//i.test(baseUrl)) {
+      showBanner($('saveMsg'), 'err', '请填写以 http:// 或 https:// 开头的校内模型服务 Base URL。');
+      $('primaryBaseUrl').focus();
+      return;
+    }
+    const prevFirst = (lastConfig && lastConfig.upstreams && lastConfig.upstreams[0]) || null;
+    const upstreams = [{
+      id: (prevFirst && prevFirst.id) || 'campus',
+      name: $('primaryName').value.trim() || '校内模型',
+      baseUrl,
+      via: $('primaryVia').value === 'direct' ? 'direct' : 'webvpn',
+      apiKey: $('primaryKey').value.trim(),
+      clearApiKey: $('primaryClearKey').checked,
+    }];
+    for (let i = 0; i < extraUpstreams.length; i += 1) {
+      const u = extraUpstreams[i];
+      const url = (u.baseUrl || '').trim().replace(/\/+$/, '');
+      if (!url) continue;
+      if (!/^https?:\/\//i.test(url)) {
+        showBanner($('saveMsg'), 'err', '额外上游 #' + (i + 2) + ' 的地址格式不正确。');
+        return;
+      }
+      upstreams.push({
+        id: u.id || ('campus-' + (i + 2)),
+        name: (u.name || '').trim() || ('上游 ' + (i + 2)),
+        baseUrl: url,
+        via: u.via === 'direct' ? 'direct' : 'webvpn',
+        apiKey: (u.apiKey || '').trim(),
+      });
+    }
+
+    const username = $('casUser').value.trim();
+    const password = $('casPass').value;
+    const clearPassword = $('clearPass').checked;
+    const webvpn = {
+      username,
+      autoLogin: Boolean(username),
+      autoCaptcha: $('autoCaptchaChk').checked,
+      clearPassword,
+    };
+    if (password) webvpn.password = password;
+
+    const btn = $('saveConnectBtn');
+    btn.disabled = true;
+    btn.textContent = '正在保存并连接…';
+    showBanner($('saveMsg'), 'info', '正在保存配置；如果启用了自动登录，遇到验证码弹窗请及时输入。');
+    try {
+      const res = await api('/__gateway/config', {
+        method: 'POST',
+        body: { upstreams, webvpn, connect: true },
+      });
+      populateConfigForm(res.config);
+      configExpanded = false;
+      const status = await api('/__gateway/status');
+      updateStatusUI(status);
+
+      const modelCount = (res.discoveredModels || []).length;
+      if (res.errors && res.errors.length) {
+        showBanner($('saveMsg'), 'warn', '配置已保存，但获取模型时遇到问题：' + res.errors.join('；'));
+      } else if (res.loginError) {
+        showBanner($('saveMsg'), 'warn', '配置已保存，自动登录未完成：' + res.loginError);
+      } else {
+        showBanner($('saveMsg'), 'ok', '已保存并连接！发现 ' + modelCount + ' 个可用模型。');
+        showToast('配置已生效');
+      }
+    } catch (e) {
+      if (e.message !== 'unauthorized') {
+        showBanner($('saveMsg'), 'err', '保存失败：' + e.message);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '保存并连接';
+    }
+  }
+
+  async function saveTicket() {
+    const raw = $('ticketInput').value.trim();
+    if (!raw) {
+      showBanner($('ticketMsg'), 'err', '请先粘贴 ticket 值或整段 Cookie。');
+      return;
+    }
+    const btn = $('saveTicketBtn');
+    btn.disabled = true;
+    showBanner($('ticketMsg'), 'info', '正在向 WebVPN 验证 Ticket…');
+    try {
+      const res = await api('/__gateway/ticket', { method: 'POST', body: { ticket: raw } });
+      $('ticketInput').value = '';
+      showBanner($('ticketMsg'), 'ok', 'Ticket 验证通过！账号：' + (res.username || '已登录'));
+      if (lastStatus && lastStatus.configured) {
+        await api('/__gateway/discover', { method: 'POST' }).catch(() => {});
+      }
+      await refreshAll(false);
+    } catch (e) {
+      if (e.message !== 'unauthorized') {
+        showBanner($('ticketMsg'), 'err', e.message);
+      }
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function discoverModels() {
+    const btn = $('discoverBtn');
+    btn.disabled = true;
+    btn.textContent = '刷新中…';
+    try {
+      const res = await api('/__gateway/discover', { method: 'POST' });
+      await refreshAll(false);
+      if (res.errors && res.errors.length) {
+        showToast('部分上游失败：' + res.errors[0]);
+      } else {
+        showToast('已刷新，共 ' + res.models.length + ' 个模型');
+      }
+    } catch (e) {
+      if (e.message !== 'unauthorized') showToast('刷新失败：' + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '刷新模型';
+    }
+  }
+
+  async function runTestChat() {
+    const btn = $('testChatBtn');
+    const box = $('testResult');
+    btn.disabled = true;
+    btn.textContent = '测试中…';
+    box.className = 'result-box';
+    box.textContent = '正在向模型 ' + (selectedModel || '(默认)') + ' 发送测试消息…';
+    try {
+      const res = await api('/__gateway/test-chat', {
+        method: 'POST',
+        body: { model: selectedModel },
+      });
+      if (res.ok) {
+        box.className = 'result-box ok';
+        box.textContent = '测试成功（' + res.model + '，' + res.latencyMs + ' ms）：' + (res.reply || '(空回复)');
+      } else {
+        box.className = 'result-box err';
+        box.textContent = '测试未通过（' + (res.model || '') + '）：' + (res.error || '未知错误');
+      }
+    } catch (e) {
+      if (e.message !== 'unauthorized') {
+        box.className = 'result-box err';
+        box.textContent = '测试失败：' + e.message;
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '测试对话';
+    }
+  }
+
+  async function triggerRelogin() {
+    const btn = $('reloginBtn');
+    btn.disabled = true;
+    btn.textContent = '正在登录…';
+    showBanner($('saveMsg'), 'info', '正在执行自动 CAS 登录，请留意是否弹出验证码窗口…');
+    try {
+      const res = await api('/__gateway/relogin', { method: 'POST' });
+      showBanner($('saveMsg'), 'ok', '重新登录成功：' + (res.username || '已连接'));
+      await refreshAll(false);
+    } catch (e) {
+      if (e.message !== 'unauthorized') {
+        showBanner($('saveMsg'), 'err', '重新登录失败：' + e.message);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '重新登录 WebVPN';
+    }
+  }
+
+  // 事件绑定
+  $('unlockBtn').addEventListener('click', () => {
+    const v = $('unlockInput').value.trim();
+    if (!v) return;
+    token = v;
+    sessionStorage.setItem(TOKEN_KEY, token);
+    refreshAll(true);
+  });
+  $('unlockInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') $('unlockBtn').click();
+  });
+
+  $('refreshBtn').addEventListener('click', () => refreshAll(true));
+  $('copyUrlBtn').addEventListener('click', () => copyText($('baseUrlOut').value, 'Base URL'));
+  $('copyKeyBtn').addEventListener('click', () => copyText($('apiKeyOut').value, 'API Key'));
+  $('copyBothBtn').addEventListener('click', () => {
+    copyText('Base URL: ' + $('baseUrlOut').value + '\nAPI Key: ' + $('apiKeyOut').value, 'Base URL 和 API Key');
+  });
+  $('toggleKeyBtn').addEventListener('click', () => {
+    const inp = $('apiKeyOut');
+    const showing = inp.type === 'text';
+    inp.type = showing ? 'password' : 'text';
+    $('toggleKeyBtn').textContent = showing ? '显示' : '隐藏';
+  });
+
+  $('editToggleBtn').addEventListener('click', () => {
+    configExpanded = true;
+    $('configCard').classList.remove('hidden');
+    if (lastConfig && !formDirty) populateConfigForm(lastConfig);
+    $('configCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  $('cancelEditBtn').addEventListener('click', () => {
+    configExpanded = false;
+    $('configCard').classList.add('hidden');
+  });
+
+  $('tabAutoBtn').addEventListener('click', () => setTab('auto'));
+  $('tabTicketBtn').addEventListener('click', () => setTab('ticket'));
+  $('addUpstreamBtn').addEventListener('click', () => {
+    extraUpstreams.push({ id: 'campus-' + (extraUpstreams.length + 2), name: '', baseUrl: '', via: 'webvpn', hasApiKey: false, apiKey: '' });
+    formDirty = true;
+    renderExtraUpstreams();
+  });
+
+  ['primaryBaseUrl', 'primaryName', 'primaryVia', 'primaryKey', 'primaryClearKey', 'casUser', 'casPass', 'clearPass', 'autoCaptchaChk'].forEach((id) => {
+    $(id).addEventListener('input', () => { formDirty = true; });
+    $(id).addEventListener('change', () => { formDirty = true; });
+  });
+
+  $('saveConnectBtn').addEventListener('click', saveAndConnect);
+  $('saveTicketBtn').addEventListener('click', saveTicket);
+  $('discoverBtn').addEventListener('click', discoverModels);
+  $('testChatBtn').addEventListener('click', runTestChat);
+  $('reloginBtn').addEventListener('click', triggerRelogin);
+
+  // 初始化
+  extractTokenFromHash();
+  token = sessionStorage.getItem(TOKEN_KEY) || '';
+  if (!token) {
+    showUnlock('');
+  } else {
+    refreshAll(true);
+  }
+
+  setInterval(() => {
+    if (!token || document.visibilityState !== 'visible') return;
+    api('/__gateway/status').then(updateStatusUI).catch(() => {});
+  }, 5000);
+})();
+</script>
+</body>
+</html>

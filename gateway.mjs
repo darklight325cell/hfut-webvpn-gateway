@@ -30,7 +30,8 @@ import { createInterface } from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { browserCasLogin } from './cas-login.mjs'
-import { recognizeCaptcha } from './captcha-ocr.mjs'
+import { hasOcrFiles, recognizeCaptcha } from './captcha-ocr.mjs'
+import { isAllowedLocalHost, isAllowedOrigin, loadUiHtml } from './ui.mjs'
 
 export const DEFAULT_WEBVPN_BASE = 'https://webvpn.hfut.edu.cn'
 export const DEFAULT_COOKIE_NAME = 'wengine_vpn_ticketwebvpn_hfut_edu_cn'
@@ -183,17 +184,27 @@ function promptCaptchaDesktop(base64) {
   if (process.platform !== 'win32') {
     throw new Error('自动登录的验证码弹窗目前只支持 Windows；请用 node gateway.mjs ticket 手动更新 ticket')
   }
-  const script = join(dirname(fileURLToPath(import.meta.url)), 'captcha-prompt.ps1')
-  if (!existsSync(script)) throw new Error('缺少 captcha-prompt.ps1，无法弹验证码窗口')
   const imagePath = join(tmpdir(), `hfut-cas-${process.pid}-${Date.now()}.jpg`)
   writeFileSync(imagePath, Buffer.from(base64, 'base64'))
   try {
-    const ps = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-    const run = spawnSync(ps, ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, imagePath], {
-      encoding: 'utf8',
-      timeout: 125_000,
-      windowsHide: false,
-    })
+    const captchaExe = process.env.HFUT_CAPTCHA_EXE || ''
+    let run
+    if (captchaExe && existsSync(captchaExe)) {
+      run = spawnSync(captchaExe, ['--captcha', imagePath], {
+        encoding: 'utf8',
+        timeout: 125_000,
+        windowsHide: false,
+      })
+    } else {
+      const script = join(dirname(fileURLToPath(import.meta.url)), 'captcha-prompt.ps1')
+      if (!existsSync(script)) throw new Error('缺少 captcha-prompt.ps1，无法弹验证码窗口')
+      const ps = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+      run = spawnSync(ps, ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, imagePath], {
+        encoding: 'utf8',
+        timeout: 125_000,
+        windowsHide: false,
+      })
+    }
     if (run.error) throw run.error
     const code = String(run.stdout ?? '').trim()
     if (!code) throw new Error('验证码输入超时或已取消')
@@ -207,8 +218,10 @@ function promptCaptchaDesktop(base64) {
  * 创建网关对象。stateDir 用来存 session.json（含 ticket，勿提交/外传）。
  * 不自动 listen，调用方调用 start()。
  */
-export function createGateway({ config: rawConfig, stateDir }) {
+export function createGateway({ config: rawConfig, stateDir, configPath, uiToken }) {
   const config = normalizeConfig(rawConfig)
+  const resolvedConfigPath = configPath || join(stateDir, 'config.json')
+  const resolvedUiToken = typeof uiToken === 'string' && uiToken ? uiToken : randomBytes(24).toString('hex')
   const sessionPath = join(stateDir, 'session.json')
   const state = {
     ticket: '',
@@ -386,7 +399,7 @@ export function createGateway({ config: rawConfig, stateDir }) {
               promptCaptcha: async ({ base64 }) => {
                 if (config.webvpn.autoCaptcha) {
                   try {
-                    const code = recognizeCaptcha(base64, (message) => log(`[CAS] ${message}`))
+                    const code = recognizeCaptcha(base64, (message) => log(`[CAS] ${message}`), stateDir)
                     log(`[CAS] 自动识别验证码：${code}`)
                     return code
                   } catch (error) {
@@ -610,14 +623,130 @@ export function createGateway({ config: rawConfig, stateDir }) {
     return null
   }
 
+  function sanitizeConfig() {
+    return {
+      ok: true,
+      configPath: resolvedConfigPath,
+      dataDir: stateDir,
+      localApiKey: config.localApiKey,
+      listen: { host: config.listen.host, port: config.listen.port },
+      webvpn: {
+        baseUrl: config.webvpn.baseUrl,
+        cookieName: config.webvpn.cookieName,
+        username: config.webvpn.username,
+        hasPassword: Boolean(config.webvpn.password),
+        autoLogin: config.webvpn.autoLogin,
+        autoCaptcha: config.webvpn.autoCaptcha,
+      },
+      upstreams: config.upstreams.map((up) => ({
+        id: up.id,
+        name: up.name,
+        baseUrl: up.baseUrl,
+        via: up.via,
+        hasApiKey: Boolean(up.apiKey),
+        apiKeyEnv: up.apiKeyEnv,
+        models: up.models,
+      })),
+    }
+  }
+
+  /** 热更新配置：校验后原子写入磁盘，并原地刷新内存配置。 */
+  function updateConfig(patch) {
+    const input = patch && typeof patch === 'object' ? patch : {}
+    const webvpnPatch = input.webvpn && typeof input.webvpn === 'object' ? input.webvpn : {}
+    const listenPatch = input.listen && typeof input.listen === 'object' ? input.listen : {}
+
+    let nextPassword = config.webvpn.password
+    if (webvpnPatch.clearPassword === true) {
+      nextPassword = ''
+    } else if (typeof webvpnPatch.password === 'string' && webvpnPatch.password.length > 0) {
+      nextPassword = webvpnPatch.password
+    }
+
+    const nextWebvpn = {
+      ...config.webvpn,
+      ...(webvpnPatch.baseUrl !== undefined ? { baseUrl: webvpnPatch.baseUrl } : {}),
+      ...(webvpnPatch.cookieName !== undefined ? { cookieName: webvpnPatch.cookieName } : {}),
+      ...(webvpnPatch.username !== undefined ? { username: String(webvpnPatch.username).trim() } : {}),
+      ...(webvpnPatch.autoLogin !== undefined ? { autoLogin: Boolean(webvpnPatch.autoLogin) } : {}),
+      ...(webvpnPatch.autoCaptcha !== undefined ? { autoCaptcha: Boolean(webvpnPatch.autoCaptcha) } : {}),
+      password: nextPassword,
+    }
+
+    const existingUpstreams = new Map(config.upstreams.map((up) => [up.id, up]))
+    const nextUpstreams = Array.isArray(input.upstreams)
+      ? input.upstreams.map((item, index) => {
+          const id = String(item?.id ?? `upstream-${index + 1}`).trim()
+          const prev = existingUpstreams.get(id)
+          let apiKey = prev ? prev.apiKey : ''
+          if (item?.clearApiKey === true) {
+            apiKey = ''
+          } else if (typeof item?.apiKey === 'string' && item.apiKey.length > 0) {
+            apiKey = item.apiKey.trim()
+          }
+          return {
+            id,
+            name: item?.name !== undefined ? String(item.name).trim() || id : (prev?.name ?? id),
+            baseUrl: item?.baseUrl ?? (prev?.baseUrl ?? ''),
+            via: item?.via ?? (prev?.via ?? 'webvpn'),
+            apiKeyEnv: item?.apiKeyEnv !== undefined ? String(item.apiKeyEnv).trim() : (prev?.apiKeyEnv ?? ''),
+            apiKey,
+            headers: item?.headers && typeof item.headers === 'object' ? item.headers : (prev?.headers ?? {}),
+            models: Array.isArray(item?.models) ? item.models : (prev?.models ?? []),
+          }
+        })
+      : config.upstreams
+
+    const nextLocalApiKey = (typeof input.localApiKey === 'string' && input.localApiKey.trim())
+      ? input.localApiKey.trim()
+      : config.localApiKey
+
+    const nextListen = {
+      host: listenPatch.host !== undefined ? listenPatch.host : config.listen.host,
+      port: listenPatch.port !== undefined ? listenPatch.port : config.listen.port,
+    }
+
+    const normalized = normalizeConfig({
+      listen: nextListen,
+      localApiKey: nextLocalApiKey,
+      webvpn: nextWebvpn,
+      upstreams: nextUpstreams,
+    })
+
+    mkdirSync(dirname(resolvedConfigPath), { recursive: true })
+    const tmp = `${resolvedConfigPath}.${process.pid}.tmp`
+    writeFileSync(tmp, JSON.stringify(normalized, null, 2) + '\n', { mode: 0o600 })
+    renameSync(tmp, resolvedConfigPath)
+
+    config.listen = normalized.listen
+    config.localApiKey = normalized.localApiKey
+    config.webvpn = normalized.webvpn
+    config.upstreams = normalized.upstreams
+    state.discovered = []
+    state.discoveryAt = 0
+    state.routeCount = configuredRoutes().size
+    if (nextWebvpn.username && nextWebvpn.password && !state.loginInProgress) {
+      state.lastLoginError = ''
+    }
+    return sanitizeConfig()
+  }
+
   // -------------------------------------------------------------- http api --
-  function hasValidLocalKey(req) {
-    const header = req.headers.authorization ?? ''
-    const match = /^Bearer\s+(.+)$/i.exec(header)
+  function safeBearerEquals(header, expectedText) {
+    if (!expectedText) return false
+    const match = /^Bearer\s+(.+)$/i.exec(header || '')
     if (!match) return false
     const provided = Buffer.from(match[1])
-    const expected = Buffer.from(config.localApiKey)
+    const expected = Buffer.from(expectedText)
     return provided.length === expected.length && timingSafeEqual(provided, expected)
+  }
+
+  function hasValidLocalKey(req) {
+    return safeBearerEquals(req.headers.authorization, config.localApiKey)
+  }
+
+  function hasValidManagementKey(req) {
+    return hasValidLocalKey(req) || safeBearerEquals(req.headers.authorization, resolvedUiToken)
   }
 
   async function readBody(req, limit = 32 * 1024 * 1024) {
@@ -802,65 +931,192 @@ export function createGateway({ config: rawConfig, stateDir }) {
     return ticket ? `${ticket.slice(0, 4)}…` : ''
   }
 
+  function formatLoopbackHost(host) {
+    return host === '::1' ? '[::1]' : host
+  }
+
   async function handle(req, res) {
     const requestUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
     const path = requestUrl.pathname
     try {
+      if ((path === '/ui' || path === '/ui/') && req.method === 'GET') {
+        if (!isAllowedLocalHost(req.headers.host)) {
+          return json(res, 403, errBody('forbidden_host', '控制台仅允许通过本机回环地址访问'))
+        }
+        const html = Buffer.from(loadUiHtml(), 'utf8')
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': html.length,
+          'cache-control': 'no-store',
+          'x-frame-options': 'DENY',
+          'content-security-policy': "default-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:",
+        })
+        return res.end(html)
+      }
+
+      if ((path === '/' || path === '') && req.method === 'GET' && !req.headers.authorization && String(req.headers.accept || '').includes('text/html')) {
+        if (!isAllowedLocalHost(req.headers.host)) {
+          return json(res, 403, errBody('forbidden_host', '仅允许通过本机回环地址访问'))
+        }
+        res.writeHead(302, { location: '/ui' })
+        return res.end()
+      }
+
+      if (path.startsWith('/__gateway/')) {
+        if (!isAllowedLocalHost(req.headers.host)) {
+          return json(res, 403, errBody('forbidden_host', '管理接口仅允许通过本机回环地址访问'))
+        }
+        if (!isAllowedOrigin(req.headers.origin)) {
+          return json(res, 403, errBody('forbidden_origin', '已拒绝跨站请求'))
+        }
+        if (!hasValidManagementKey(req)) {
+          return json(res, 401, errBody('invalid_api_key', '缺少或错误的管理凭证'))
+        }
+        if (path === '/__gateway/status' && req.method === 'GET') {
+          const listenHost = formatLoopbackHost(config.listen.host)
+          return json(res, 200, {
+            ok: true,
+            configured: config.upstreams.length > 0,
+            baseUrl: `http://${listenHost}:${state.port}/v1`,
+            dataDir: stateDir,
+            configPath: resolvedConfigPath,
+            ocrAvailable: hasOcrFiles(stateDir),
+            session: {
+              status: state.sessionStatus,
+              username: state.username,
+              hasTicket: Boolean(state.ticket),
+              ticketHint: maskTicket(state.ticket),
+              updatedAt: state.updatedAt,
+              lastHeartbeatAt: state.lastHeartbeatAt,
+              lastError: state.lastError,
+              lastHeartbeatError: state.lastHeartbeatError,
+              autoLogin: {
+                enabled: config.webvpn.autoLogin,
+                configured: Boolean(config.webvpn.username && config.webvpn.password),
+                autoCaptcha: config.webvpn.autoCaptcha,
+                inProgress: state.loginInProgress,
+                lastAttemptAt: state.lastLoginAttemptAt,
+                lastLoginAt: state.lastLoginAt,
+                lastLoginError: state.lastLoginError,
+              },
+            },
+            upstreams: config.upstreams.map((up) => ({
+              id: up.id, name: up.name, via: up.via, baseUrl: up.baseUrl,
+              configuredModels: up.models.map((m) => m.alias || m.id),
+            })),
+            discoveredModels: state.discovered.map((d) => d.alias),
+            requestCount: state.requests,
+            proxyErrors: state.proxyErrors,
+            startedAt: state.startedAt,
+            port: state.port,
+          })
+        }
+        if (path === '/__gateway/config' && req.method === 'GET') {
+          return json(res, 200, sanitizeConfig())
+        }
+        if (path === '/__gateway/config' && req.method === 'POST') {
+          let input
+          try { input = JSON.parse((await readBody(req)).toString('utf8') || '{}') } catch {
+            return json(res, 400, errBody('invalid_json', '请求体不是合法 JSON'))
+          }
+          let sanitized
+          try {
+            sanitized = updateConfig(input)
+          } catch (error) {
+            return json(res, 400, errBody('invalid_config', error instanceof Error ? error.message : String(error)))
+          }
+          const errors = []
+          if (input.connect === true) {
+            const needWebvpn = config.upstreams.some((up) => up.via !== 'direct')
+            if (needWebvpn && state.sessionStatus !== 'ok' && config.webvpn.autoLogin && config.webvpn.username && config.webvpn.password) {
+              await heartbeat()
+            }
+            if (config.upstreams.length > 0 && (!needWebvpn || state.sessionStatus === 'ok' || config.upstreams.some((up) => up.via === 'direct'))) {
+              const collected = await collectModels()
+              errors.push(...collected.errors)
+            }
+          }
+          return json(res, 200, {
+            ok: true,
+            config: sanitized,
+            sessionStatus: state.sessionStatus,
+            username: state.username,
+            discoveredModels: state.discovered.map((d) => d.alias),
+            errors,
+            loginError: state.lastLoginError,
+          })
+        }
+        if (path === '/__gateway/discover' && req.method === 'POST') {
+          const { routes, errors } = await collectModels()
+          return json(res, 200, { ok: true, models: [...routes.keys()], errors })
+        }
+        if (path === '/__gateway/test-chat' && req.method === 'POST') {
+          let input
+          try { input = JSON.parse((await readBody(req)).toString('utf8') || '{}') } catch { input = {} }
+          const configuredModels = [...configuredRoutes().keys()]
+          const model = String(input.model || configuredModels[0] || state.discovered[0]?.alias || '').trim()
+          if (!model) {
+            return json(res, 400, errBody('no_model', '当前没有可用模型，请先刷新模型或检查上游地址'))
+          }
+          const listenHost = formatLoopbackHost(config.listen.host)
+          const startedAt = Date.now()
+          try {
+            const response = await fetchWithTimeout(`http://${listenHost}:${state.port}/v1/chat/completions`, {
+              method: 'POST',
+              headers: {
+                authorization: `Bearer ${config.localApiKey}`,
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({
+                model,
+                messages: [{ role: 'user', content: '你好，请只回复 OK' }],
+                max_tokens: 32,
+                stream: false,
+              }),
+            }, 30_000)
+            const latencyMs = Date.now() - startedAt
+            const data = await response.json().catch(() => null)
+            if (!response.ok) {
+              const message = data?.error?.message || `HTTP ${response.status}`
+              return json(res, 200, { ok: false, status: response.status, model, error: message, latencyMs })
+            }
+            const choice = data?.choices?.[0]
+            const reply = String(choice?.message?.content ?? choice?.text ?? '').trim()
+            return json(res, 200, { ok: true, model, reply, latencyMs })
+          } catch (error) {
+            return json(res, 200, {
+              ok: false,
+              model,
+              error: error instanceof Error ? error.message : String(error),
+              latencyMs: Date.now() - startedAt,
+            })
+          }
+        }
+        if (path === '/__gateway/ticket' && req.method === 'POST') {
+          let input
+          try { input = JSON.parse((await readBody(req)).toString('utf8') || '{}') } catch { input = {} }
+          try {
+            const result = await setTicket(input.ticket ?? input.cookie ?? '')
+            return json(res, 200, { ok: true, username: result.username })
+          } catch (error) {
+            return json(res, 400, errBody('invalid_ticket', error instanceof Error ? error.message : String(error)))
+          }
+        }
+        if (path === '/__gateway/ping') return json(res, 200, { ok: true })
+        if (path === '/__gateway/relogin' && req.method === 'POST') {
+          if (!config.webvpn.autoLogin || !config.webvpn.username || !config.webvpn.password) {
+            return json(res, 400, errBody('auto_login_not_configured', '没有配置 webvpn.username / webvpn.password，或 autoLogin=false'))
+          }
+          const ok = await tryAutoLogin('手动触发重新登录')
+          return ok
+            ? json(res, 200, { ok: true, username: state.username })
+            : json(res, 502, errBody('auto_login_failed', state.lastLoginError || '自动登录失败'))
+        }
+        return json(res, 404, errBody('not_found', `没有这个端点：${req.method} ${path}`))
+      }
+
       if (!hasValidLocalKey(req)) {
         return json(res, 401, errBody('invalid_api_key', '缺少或错误的本地 API Key（Authorization: Bearer <localApiKey>）'))
-      }
-      if (path === '/__gateway/status' && req.method === 'GET') {
-        return json(res, 200, {
-          ok: true,
-          session: {
-            status: state.sessionStatus,
-            username: state.username,
-            hasTicket: Boolean(state.ticket),
-            ticketHint: maskTicket(state.ticket),
-            updatedAt: state.updatedAt,
-            lastHeartbeatAt: state.lastHeartbeatAt,
-            lastError: state.lastError,
-            lastHeartbeatError: state.lastHeartbeatError,
-            autoLogin: {
-              enabled: config.webvpn.autoLogin,
-              configured: Boolean(config.webvpn.username && config.webvpn.password),
-              autoCaptcha: config.webvpn.autoCaptcha,
-              inProgress: state.loginInProgress,
-              lastAttemptAt: state.lastLoginAttemptAt,
-              lastLoginAt: state.lastLoginAt,
-              lastLoginError: state.lastLoginError,
-            },
-          },
-          upstreams: config.upstreams.map((up) => ({
-            id: up.id, name: up.name, via: up.via, baseUrl: up.baseUrl,
-            configuredModels: up.models.map((m) => m.alias || m.id),
-          })),
-          discoveredModels: state.discovered.map((d) => d.alias),
-          requestCount: state.requests,
-          proxyErrors: state.proxyErrors,
-          startedAt: state.startedAt,
-          port: state.port,
-        })
-      }
-      if (path === '/__gateway/ticket' && req.method === 'POST') {
-        let input
-        try { input = JSON.parse((await readBody(req)).toString('utf8') || '{}') } catch { input = {} }
-        try {
-          const result = await setTicket(input.ticket ?? input.cookie ?? '')
-          return json(res, 200, { ok: true, username: result.username })
-        } catch (error) {
-          return json(res, 400, errBody('invalid_ticket', error instanceof Error ? error.message : String(error)))
-        }
-      }
-      if (path === '/__gateway/ping') return json(res, 200, { ok: true })
-      if (path === '/__gateway/relogin' && req.method === 'POST') {
-        if (!config.webvpn.autoLogin || !config.webvpn.username || !config.webvpn.password) {
-          return json(res, 400, errBody('auto_login_not_configured', '没有配置 webvpn.username / webvpn.password，或 autoLogin=false'))
-        }
-        const ok = await tryAutoLogin('手动触发重新登录')
-        return ok
-          ? json(res, 200, { ok: true, username: state.username })
-          : json(res, 502, errBody('auto_login_failed', state.lastLoginError || '自动登录失败'))
       }
       if (path === '/v1/models' && req.method === 'GET') return await handleListModels(req, res)
       if (path.startsWith('/v1/') && (req.method === 'POST' || req.method === 'PUT')) return await proxyModel(req, res, path)
@@ -906,12 +1162,16 @@ export function createGateway({ config: rawConfig, stateDir }) {
     if (!server) throw lastError ?? new Error('没有找到空闲端口')
 
     state.port = server.address().port
+    const listenHost = formatLoopbackHost(config.listen.host)
     try {
+      mkdirSync(stateDir, { recursive: true })
       writeFileSync(join(stateDir, 'runtime.json'), JSON.stringify({
         pid: process.pid,
         host: config.listen.host,
         port: state.port,
-        url: `http://${config.listen.host}:${state.port}/v1`,
+        url: `http://${listenHost}:${state.port}/v1`,
+        uiUrl: `http://${listenHost}:${state.port}/ui`,
+        uiToken: resolvedUiToken,
         startedAt: state.startedAt,
         updatedAt: Date.now(),
       }, null, 2))
@@ -924,7 +1184,8 @@ export function createGateway({ config: rawConfig, stateDir }) {
         void collectModels().catch((error) => log(`启动后拉取模型列表失败：${error instanceof Error ? error.message : String(error)}`))
       }, 200).unref?.()
     }
-    log(`HFUT WebVPN 网关已监听 http://${config.listen.host}:${state.port}/v1`)
+    log(`HFUT WebVPN 网关已监听 http://${listenHost}:${state.port}/v1`)
+    log(`控制台地址：http://${listenHost}:${state.port}/ui`)
     log(`ticket: ${state.ticket ? '已加载' : '未设置'}；上游 ${config.upstreams.length} 个`)
     return { port: state.port }
   }
@@ -936,7 +1197,21 @@ export function createGateway({ config: rawConfig, stateDir }) {
     try { rmSync(join(stateDir, 'runtime.json'), { force: true }) } catch {}
   }
 
-  return { config, state, sessionPath, start, stop, heartbeat, setTicket, handle, collectModels, tryAutoLogin }
+  return {
+    config,
+    state,
+    sessionPath,
+    configPath: resolvedConfigPath,
+    uiToken: resolvedUiToken,
+    updateConfig,
+    start,
+    stop,
+    heartbeat,
+    setTicket,
+    handle,
+    collectModels,
+    tryAutoLogin,
+  }
 }
 
 // ------------------------------------------------------------------- CLI --
@@ -961,7 +1236,7 @@ function printHelp() {
     '',
     '用法：',
     '  node gateway.mjs init              在脚本旁生成 config.json',
-    '  node gateway.mjs serve             启动网关（默认 127.0.0.1:18787）',
+    '  node gateway.mjs serve [--auto-init]  启动网关（默认 127.0.0.1:18787）',
     '  node gateway.mjs ticket [ticket]   验证并保存 WebVPN ticket；省略参数则交互式粘贴',
     '  node gateway.mjs status            查看会话/配置状态',
     '  node gateway.mjs probe             用当前 ticket 逐个探测上游 /v1/models',
@@ -1016,6 +1291,14 @@ async function main() {
     console.log(`本地 API Key（DSH 自定义提供商里填这个）：${config.localApiKey}`)
     console.log('接下来：编辑 upstreams 列表，或先运行 node gateway.mjs ticket 保存 WebVPN ticket。')
     return
+  }
+
+  const autoInit = process.argv.includes('--auto-init') || process.env.HFUT_AUTO_INIT === '1'
+  if (cmd === 'serve' && autoInit && !existsSync(configPath)) {
+    mkdirSync(stateDir, { recursive: true })
+    const config = initConfigText()
+    writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 })
+    console.log(`已自动创建配置：${configPath}`)
   }
 
   const raw = loadConfigOrExit(configPath)
@@ -1107,9 +1390,9 @@ async function main() {
   }
 
   if (cmd === 'serve') {
-    const gateway = createGateway({ config: raw, stateDir })
+    const gateway = createGateway({ config: raw, stateDir, configPath })
     const { port } = await gateway.start()
-    console.log(`DSH 自定义提供商：Base URL = http://127.0.0.1:${port}/v1，API Key = 配置里的 localApiKey，协议 = openai-completions`)
+    console.log(`OpenAI 兼容接口：http://127.0.0.1:${port}/v1（API Key 见配置文件 localApiKey）`)
     let stopping = false
     const shutdown = () => {
       if (stopping) return
@@ -1118,7 +1401,7 @@ async function main() {
     }
     process.on('SIGINT', shutdown)
     process.on('SIGTERM', shutdown)
-    await sleep(24 * 60 * 60 * 1000)
+    await new Promise(() => {})
     return
   }
 

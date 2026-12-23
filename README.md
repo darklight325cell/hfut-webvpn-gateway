@@ -2,285 +2,182 @@
 
 [![test](https://github.com/darklight325cell/hfut-webvpn-gateway/actions/workflows/test.yml/badge.svg)](https://github.com/darklight325cell/hfut-webvpn-gateway/actions/workflows/test.yml)
 
-把只能经**合肥工业大学 WebVPN** 访问的 OpenAI 兼容模型服务，变成你电脑上的一个本地地址：
+把只能经**合肥工业大学 WebVPN** 访问的 OpenAI 兼容模型服务，变成你电脑上的本地地址（默认 `http://127.0.0.1:18787/v1`）。
 
-```
-http://127.0.0.1:18787/v1
-```
+**零前置依赖**：不需要装 Node.js、Python 或 Git，不用开黑框命令行，不用手动改 JSON。  
+任何支持「自定义 OpenAI 兼容提供商」的客户端（Chatbox、Cherry Studio、LobeChat、Open WebUI、VS Code 插件等）都能直接用。
 
-它只监听本机，任何支持「自定义 OpenAI 兼容提供商」的软件（Chatbox、Cherry Studio、LobeChat、Open WebUI、VS Code 插件、DeepSeek Harness 等）都能直接接。**不需要装 DSH 插件。**
-
-> 这个仓库不含任何账号、密码、Cookie、API Key 或校内地址。你只使用自己的 HFUT 账号和已获授权的校内服务。
+> 本仓库不包含任何账号、密码、Cookie、API Key 或校内地址。你只使用自己的 HFUT 账号和已获授权的校内服务。
 
 ---
 
-## 适合谁
+## Windows 三步上手（推荐）
 
-- 有 HFUT WebVPN 账号的师生；
-- 有一个**校内模型服务**的 OpenAI 兼容地址（一般以 `/v1` 结尾，支持 `/models` 和 `/chat/completions`）；
-- 想把这个服务接进自己常用的 AI 客户端，但不想折腾命令行。
+### 第 1 步：下载并安装
 
-## 三步上手（Windows）
+1. 前往本仓库右侧 **Releases** 页面，下载最新的 **`HFUT-WebVPN-Gateway-Setup-x64.exe`**；
+2. 双击安装（用户级安装，**不需要管理员权限**，默认勾选桌面快捷方式与开机自启动）。
 
-### 第 1 步：安装 Node.js
+> [!NOTE]
+> 安装包没有购买商业代码签名证书。如果 Windows Defender SmartScreen 弹出「Windows 已保护你的电脑」，点击**「更多信息」→「仍要运行」**即可。
 
-打开 <https://nodejs.org/zh-cn>，下载 **LTS（长期支持版）** 的 Windows 安装包，双击安装，一路点「下一步」即可。需要 Node.js **22 或更高版本**。
+### 第 2 步：在图形界面填写两项
 
-### 第 2 步：下载本仓库
+安装完成后会自动常驻右下角系统托盘，并弹出独立设置窗口：
 
-点页面右上角绿色的 **Code → Download ZIP**，解压到一个普通文件夹（例如 `D:\hfut-webvpn-gateway`）。
+1. **校内模型服务 Base URL**：填写平台提供的 OpenAI 兼容地址（通常以 `/v1` 结尾）。  
+   例如：合肥工业大学 AI4S 平台在「模型服务 → API 与模型接入」页面可以看到它。
+2. **WebVPN 登录方式**：
+   - **自动登录（推荐）**：填写你的 HFUT 学号和统一认证密码（仅保存在你的电脑上，不上传）。会话过期时会自动重登；遇到图片验证码会弹出小窗让你输入。
+   - **手动粘贴 Ticket**：如果不想在本机保存密码，切换到该标签页按 3 步提示粘贴 `wengine_vpn_ticketwebvpn_hfut_edu_cn` 即可。
 
-也可以：
+点击**「保存并连接」**，看到绿色「运行中 · 已登录」和模型列表就成功了。
 
-```powershell
-git clone https://github.com/darklight325cell/hfut-webvpn-gateway.git
-```
+### 第 3 步：复制到你的 AI 客户端
 
-> 一定要先解压再运行，不要在压缩包预览窗口里直接点。
+在设置页面点击**「一键复制 Base URL 和 API Key」**，还可以先点**「测试对话」**当场验证连通性。
 
-### 第 3 步：双击 `start.cmd`
+然后在任意支持 OpenAI API 的客户端里选「自定义提供商 / OpenAI 兼容」：
 
-按窗口里的中文提示走就行：
-
-1. **填校内模型服务的 Base URL**（不是 WebVPN 网址，也不是本项目的地址）。
-   你的校内模型平台的「API 接入」页面一般会写「OpenAI 兼容 Base URL」，形如 `http://…/v1`。
-   合肥工业大学 AI4S 科研一体化平台在「模型服务 → API 与模型接入」页面能看到它。
-2. **WebVPN 学号、密码**：第一次配置时由你自己输入（密码不回显），用来在会话过期时自动 CAS 登录。
-   验证码默认弹窗让你输入；如果额外安装了可选 OCR 组件并开启 `autoCaptcha`，则会自动识别。学号密码可以留空跳过，之后按提示手动贴 ticket。
-3. 接下来程序会自动 CAS 登录并列出模型，完成首次配置。
-4. 如果跳过了自动登录：浏览器打开 <https://webvpn.hfut.edu.cn> 并登录（统一认证）。
-   然后按 **F12 → Application（应用）→ Cookies → https://webvpn.hfut.edu.cn → `wengine_vpn_ticketwebvpn_hfut_edu_cn` → 复制 Value**，
-   粘贴回窗口回车。窗口不会显示你粘贴的内容。
-
-看到下面这样就成功了：
-
-```
-==============================================
-  网关已启动 ✓
-  Base URL : http://127.0.0.1:18787/v1
-  API Key  : hfut-……（每次安装随机生成）
-  模型     : ……（自动从上游发现）
-==============================================
-```
-
-**这个窗口要保持打开**；关掉窗口，网关就停了。
-
-## API Key 说明
-
-| 名字 | 哪里来 | 用在哪 |
-|---|---|---|
-| `localApiKey` | 向导**自动生成**（`hfut-…`），不问你 | **Harness 模型配置里填的 API Key**，与平时填内网提供商一样，用来访问本机 `127.0.0.1:18787` |
-
-**向导不再问任何 API Key。** 你在 Harness 模型配置里填的 API Key，就是这里的 `localApiKey`（向导会在最后打印、也可从 `config.json` 或托盘菜单复制）。
-只有上游确实要额外 key 时，才需要手工在 `config.json` 的 `upstreams[].apiKey` 填（经 WebVPN 访问通常不需要）。
-
-## 在客户端里怎么填
-
-任意支持 OpenAI API 的客户端里选「自定义提供商 / OpenAI 兼容」：
-
-| 填什么 | 填什么值 |
+| 填写项 | 填入内容 |
 |---|---|
-| Base URL / API 地址 | 向导/托盘显示的 `http://127.0.0.1:<实际端口>/v1`，默认 `18787` |
-| API Key | 向导显示的 `hfut-…`，也就是 `config.json` 里的 `localApiKey` |
-| Model / 模型 | 向导列出的模型名，或让客户端从 `/models` 拉取 |
+| Base URL / API 地址 | 控制台显示的 `http://127.0.0.1:18787/v1`（如端口被占用会自动顺延） |
+| API Key | 控制台显示的 `hfut-…`（安装后自动随机生成） |
+| Model / 模型 | 点击控制台上的模型标签即可复制模型名，或让客户端自动拉取 |
 
-如果客户端要求选择 API 协议，选 **OpenAI Chat Completions**（openai-completions）。
-
-想先验证一下？新开一个 PowerShell 窗口：
-
-```powershell
-$cfg = Get-Content "D:\hfut-webvpn-gateway\config.json" -Raw | ConvertFrom-Json
-curl.exe -sS "http://127.0.0.1:18787/v1/models" -H "Authorization: Bearer $($cfg.localApiKey)"
-```
-
-返回的 `data` 里就是可用模型。也可以直接调用一次聊天：
-
-```powershell
-curl.exe -sS "http://127.0.0.1:18787/v1/chat/completions" `
-  -H "Authorization: Bearer $($cfg.localApiKey)" `
-  -H "Content-Type: application/json" `
-  -d '{"model":"<上面列表里的模型名>","messages":[{"role":"user","content":"你好"}]}'
-```
-
-## 之后每次使用
-
-- 双击 **`start.cmd`** 即可（会记住上次配置和登录态）。
-- 想要「托盘 UI + 保活」：双击 **`start-tray.cmd`**（或登录自启的计划任务），系统托盘出现小图标。右键菜单可以复制 Base URL/API Key、打开配置、重新登录、重启网关、退出。
-  托盘每 4 秒看一次网关；发现 node 进程退出会自动重启。
-- WebVPN 会话过期了：如果配置了账号密码，会自动开无头浏览器填账号密码（验证码默认弹窗人工输入；开启可选的 `autoCaptcha` 后自动识别），登录成功后**自动重试刚才的请求**。没有配置账号密码时，双击 **`update-ticket.cmd`** 手动贴 ticket。
-- 想看配置或换模型/换上游：编辑 `config.json`；改完重启（重启托盘/任务，或在托盘菜单点「重启网关」）。
-
-> ⚠️ `start.cmd` 和 `start-tray.cmd` 二选一即可。已经开了 `start.cmd` 的网关窗口时再开托盘，会再起一个网关（端口自适应会选下一个端口）。
-
-### 后台常驻（可选）
-
-仓库里的 `tray.ps1` 是给 Windows「任务计划程序」用的托盘保活脚本，`run-gateway.ps1` 是无托盘的纯后台脚本。
-例如：新建一个「登录时」任务，操作为
-
-```text
-powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "D:\hfut-webvpn-gateway\tray.ps1"
-```
+如果客户端需要选协议，选 **OpenAI Chat Completions**（`openai-completions`）。
 
 ---
 
-## 端口自适应
+## 日常使用说明
 
-网关默认监听 `127.0.0.1:18787`。如果配置的端口被别的程序占了，会**自动尝试下一个端口**（最多往后找 19 个），并把真实端口写进 `runtime.json`；向导和托盘都会显示实际地址。
+- **关闭窗口不会停止网关**：网关会继续在右下角系统托盘运行。
+- **双击桌面图标或托盘图标**：随时重新打开设置界面（不会启动多个重复进程）。
+- **托盘右键菜单**：打开控制台 / 复制 Base URL / 复制 API Key / 复制两者 / 重新登录 WebVPN / **开机自启动**（一键勾选开关） / 打开数据目录 / 重启网关 / 退出（停止网关）。
+- **升级与卸载**：
+  - 你的配置和登录态保存在 `%LOCALAPPDATA%\HFUT-WebVPN-Gateway`，下载新版 `Setup.exe` 覆盖安装**不会丢失配置**。
+  - 在 Windows「应用和功能」里标准卸载时，会询问是否顺带删除本地配置（默认保留）。
+- **端口自适应**：默认 `18787`，若被其他程序占用会自动尝试下一个空闲端口，控制台和托盘菜单会自动显示实际端口。
 
-如果换了端口而你的客户端还在用旧端口，请在托盘菜单点「复制 Base URL 和 API Key」重新复制。
+---
 
-## 自动 CAS 登录怎么用
+## 常见问题
 
-`config.json` 的 `webvpn` 里填：
+**Q：会弹黑框窗口吗？**  
+不会。安装版使用原生 Windows 托盘程序静默守护后台进程。
 
-```json
-"username": "你的学号",
-"password": "你的 WebVPN 密码",
-"autoLogin": true,
-"autoCaptcha": false
-```
+**Q：API Key 要我自己申请吗？**  
+不需要。控制台里的 `API Key`（`hfut-…`）是安装后在本机自动生成的本地鉴权密钥，直接填进客户端即可。只有校内上游本身要求额外 Key 时，才需要在「高级 / 多上游设置」里填写上游 API Key。
 
-工作原理：
+**Q：自动登录弹出验证码怎么办？**  
+直接看着小窗里的图片输入验证码回车即可。验证码弹窗置顶显示，120 秒未输入会自动取消。
 
-- 心跳每 4 分钟访问一次 `/user/info`；
-- 发现会话过期（或者任意请求被 302 到 `/login`），用本机已装的 Edge/Chrome 开一个**无头窗口**打开统一认证页面；
-- 自动填学号、密码；页面要求图片验证码时，默认弹出一个 Windows 小窗让你输入；若开启了可选的 `autoCaptcha`，则用 ddddocr 自动识别（失败再回退弹窗）；
-- 登录成功后自动取回新的 wengine ticket，重试刚才的请求，并继续心跳。
+**Q：客户端提示连接失败 / `Connection refused`？**  
+确认右下角托盘里有蓝色 **H** 图标；如果之前手动退出了，双击桌面快捷方式重新启动即可。另外确认客户端里的端口与控制台显示的端口一致。
 
-边界与安全：
+**Q：账号启用了短信/动态口令等额外验证？**  
+自动登录可能无法完成，可在设置页切到「手动粘贴 Ticket」标签页粘贴浏览器登录后的 `wengine_vpn_ticketwebvpn_hfut_edu_cn`。
 
-- 验证码自动识别是**可选组件，默认关闭**：默认不会加载 ddddocr、不会 pip install，主仓库也不带那 350 MB 的 Python 依赖。开启方法和可选包见下一节。
-- 学号/密码以明文存在本机 `config.json` 里（已在 `.gitignore`，不会上传）；不想保存就不填，继续手动贴 ticket。
-- 如果账号还要求额外的短信/动态口令等，程序会在托盘提示登录失败；此时请手动在浏览器登录后 `update-ticket.cmd`。
+---
 
-### 可选：验证码自动识别（默认关闭）
-
-默认情况下验证码是 Windows 弹窗人工输入。想改成 ddddocr 自动识别，才需要装 OCR 组件：
-
-1. 从 Release 下载可选 OCR 运行时（约 165 MB）：[hfut-ocr-win-x64.zip](https://github.com/darklight325cell/hfut-webvpn-gateway/releases/download/v1.4.0/hfut-ocr-win-x64.zip)。
-   解压到本仓库根目录，得到 `vendor/python-embed/` 和 `vendor/ocr-lib/`（Windows x64 自带 Python 3.12 + ddddocr，不需要系统 Python）。
-   如果本机已有 Python 3，也可以不下载：`python -m pip install --target vendor/ocr-lib ddddocr`（这时用系统 Python）。
-2. 在 `config.json` 的 `webvpn` 里加 `"autoCaptcha": true`。
-3. 保存后，在托盘里点「重启网关」。之后自动 CAS 登录才会自动识别验证码；识别失败仍会弹窗让你输入。
-
-不装 OCR 组件、`autoCaptcha` 保持 `false` 时，一切照常工作，只是验证码要你手输一次。
-
-## 它到底做了什么
+## 工作原理
 
 ```
-你的客户端 ──OpenAI API──► http://127.0.0.1:<端口>/v1   （只监听本机）
+你的客户端 ──OpenAI API──► http://127.0.0.1:<端口>/v1   （仅监听本机回环地址）
                               │
-                              │  自动把真实的校内地址改写成
+                              │  自动将校内地址改写为
                               │  https://webvpn.hfut.edu.cn/https/<token>/…
-                              │  并带上登录后的 wengine ticket cookie
+                              │  并携带 wengine ticket cookie
                               ▼
                        webvpn.hfut.edu.cn ──► 校内模型服务
 ```
 
-- **多上游 / 模型聚合**：可以配置多个校内上游；`/v1/models` 聚合它们的模型；`/v1/chat/completions` 等按 `model` 找到对应上游转发。
-- **WebVPN 地址改写**：使用网瑞达 wengine 的 AES-128-CFB 方案（默认 key/iv `wrdvpnisthebest!`，HFUT 实测有效）。
-- **会话保温**：每 4 分钟请求一次 `/user/info`；若返回 302 到 `/login`，标记会话过期。支持自动 CAS 登录后重试，详见上一节。
-- **SSE 流式**：逐块透传，支持思考模型。首字节 120 秒、静默 120 秒超时。
-- **安全**：只监听 `127.0.0.1`；每个 `/v1/*` 请求都要带本地 `localApiKey`；不保存 HFUT 密码（除非你自己填了自动登录）。
+- **零第三方 npm 依赖**：核心网关与控制台页面全部使用 Node.js 内置模块与原生 HTML/JS。
+- **本机安全隔离**：仅监听 `127.0.0.1`；`/v1/*` 严格校验 `localApiKey`；控制台管理接口使用独立临时 `uiToken` 与 `Host`/`Origin` 回环校验；管理接口不回显密码明文。
+- **多上游聚合与流式透传**：支持配置多个校内上游，`/v1/models` 自动聚合，SSE 流式输出逐块透传。
+- **会话保温与自动重登**：每 4 分钟检查 `/user/info`；会话过期时自动用本机已装 Edge/Chrome 无头模式完成 CAS 登录并重试当前请求。
 
-### 文件说明
+---
 
-| 文件 | 作用 |
-|---|---|
-| `start.cmd` | 小白入口：双击，自动走向导并启动（控制台） |
-| `start-tray.cmd` | 双击启动 Windows 托盘 UI 保活 |
-| `update-ticket.cmd` | 双击手动更新 WebVPN ticket（正在运行的网关会热更新） |
-| `wizard.mjs` | 上面的向导（首次填上游 / 账号密码 / 粘 ticket / 打印配置） |
-| `gateway.mjs` | 网关主体 + 命令行：`init` `ticket` `serve` `status` `probe` `relogin` |
-| `cas-login.mjs` | 自动 CAS 登录：无头浏览器填表 + 验证码回调 |
-| `captcha-ocr.mjs` | 可选的 ddddocr 自动识别验证码（默认不启用） |
-| Release `hfut-ocr-win-x64.zip` | 可选 OCR 组件（约 165 MB，不在主仓库；解压成 `vendor/`） |
-| `tray.ps1` / `captcha-prompt.ps1` | Windows 托盘保活 UI、验证码弹窗 |
-| `config.example.json` | `config.json` 的示例结构 |
-| `test/gateway.test.mjs` | 零依赖自动测试 |
-| `run-gateway.ps1` | 纯后台计划任务的启动脚本（无托盘） |
+<details>
+<summary><strong>开发者与源码模式说明（点击展开）</strong></summary>
 
-运行时会在目录里生成 **`config.json`**、**`session.json`**、**`runtime.json`**，还有 `logs/`。它们都在 `.gitignore` 里，**千万别人工提交**：
+### 从源码运行（Windows / macOS / Linux）
 
-- `config.json`：你的 `localApiKey`、上游地址、上游 API Key、自动登录账号密码；
-- `session.json`：WebVPN ticket；
-- `runtime.json`：本次实际监听的端口和 PID。
-
-## 进阶：配置 `config.json`
-
-最小一份可行的 `config.json`：
-
-```json
-{
-  "listen": { "host": "127.0.0.1", "port": 18787 },
-  "localApiKey": "hfut-<随便一串随机字符>",
-  "webvpn": {
-    "baseUrl": "https://webvpn.hfut.edu.cn",
-    "cookieName": "wengine_vpn_ticketwebvpn_hfut_edu_cn",
-    "keepAliveMs": 240000
-  },
-  "upstreams": [
-    { "id": "campus", "name": "校内模型", "baseUrl": "http://<校内服务器>/v1", "apiKey": "" }
-  ]
-}
-```
-
-- 不写 `models` 时：网关会请求上游的 `/v1/models` 自动发现，并把结果暴露在自己的 `/v1/models`。
-- 想给模型改个短名字 / 重名时：在 `upstreams[].models` 里写 `{ "id": "上游的模型 id", "alias": "给客户端看的名" }`。
-- 上游的 key 可以用 `"apiKey": "…"`，也可以用 `"apiKeyEnv": "环境变量名"`。
-- `"via": "direct"` 可以跳过 WebVPN，直接连上游（默认是 `webvpn`）。
-- `listen.host` 只允许回环地址；不要改成 0.0.0.0。
-- 自动登录：在 `webvpn` 里加 `"username"`、`"password"`，并保持 `"autoLogin": true`（默认开）。
-
-更多命令：
+需要 **Node.js 22 或更高版本**，无第三方 npm 依赖。
 
 ```powershell
-node gateway.mjs status   # 看会话/配置
-node gateway.mjs probe    # 用当前 ticket 探测上游 /v1/models
-node gateway.mjs ticket   # 手动更新 ticket（交互式粘贴）
-node gateway.mjs relogin  # 用 config 里的账号密码立刻自动 CAS 登录
-node gateway.mjs serve    # 只启动网关（不走向导）
-node gateway.mjs init     # 重新生成配置文件（已有配置时不会覆盖）
+git clone https://github.com/darklight325cell/hfut-webvpn-gateway.git
+cd hfut-webvpn-gateway
+node gateway.mjs serve --auto-init
 ```
 
-内部接口（都要 `Authorization: Bearer <localApiKey>`）：
+在源码模式下，配置和数据默认读写仓库根目录（`config.json`、`session.json`、`runtime.json`、`logs/`，均已在 `.gitignore` 中忽略）。
 
-- `GET /__gateway/status`：会话状态、自动登录状态、模型、端口等；
-- `POST /__gateway/relogin`：立即自动 CAS 登录（托盘菜单用的）；
-- `POST /__gateway/ticket`：JSON `{"ticket":"…"}`，校验并热更新 ticket。
+也可以继续使用原有脚本：
 
-## 常见问题
+- `start.cmd`：命令行交互向导 + 启动网关；
+- `start-tray.cmd`：PowerShell 版托盘保活；
+- `update-ticket.cmd`：手动更新 WebVPN ticket。
 
-**打不开 / Connection refused**
-网关窗口还在吗？要先双击 `start.cmd` 并看到「网关已启动」，或者托盘正在运行。端口被占用时网关会自动换端口，看窗口/托盘显示的实际地址。
+常用 CLI 命令：
 
-**`webvpn_not_signed_in` 或 `webvpn_session_expired`**
-ticket 没了或过期了：配置了账号密码会自动 CAS 登录（验证码默认弹窗；开启 `autoCaptcha` 后自动识别）；否则浏览器重新登录 WebVPN → 双击 `update-ticket.cmd` → 粘贴新值。
+```powershell
+node gateway.mjs init                  # 生成 config.json
+node gateway.mjs serve [--auto-init]   # 启动网关（--auto-init 首次自动生成配置）
+node gateway.mjs status                # 查看会话与配置状态
+node gateway.mjs probe                 # 探测上游 /v1/models
+node gateway.mjs ticket                # 交互式更新 ticket（运行中会热更新）
+node gateway.mjs relogin               # 立即触发自动 CAS 登录
+```
 
-**`unknown_model`**
-模型名要用向导列出的 / `/v1/models` 返回的名字；先调一次 `/v1/models`。
+### 在本机自行构建 Windows 安装包
 
-**上游 /v1/models 列表为空**
-有些平台不按标准格式返回模型列表。在 `config.json` 的 `upstreams[].models` 里手工写模型 `id`，再重启。
+需要 Windows PowerShell + Node.js 22+ + Windows 自带 `.NET Framework 4.x csc.exe`；若要直接生成 `Setup.exe`，需安装 Inno Setup 6。
 
-**向导会问我 API Key 吗？**
-不会。 Harness 模型配置里填的 API Key = 网关自动生成的 `localApiKey`；上游若需要 key，在 `config.json` 的 `upstreams[].apiKey` 里补。
+```powershell
+# 仅构建 dist/app/ 可运行目录（免装 Inno Setup）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -UseLocalNode -SkipInstaller
 
-**这是 DSH 插件吗？**
-不是。它就是独立的本地 HTTP 服务，任何 OpenAI 兼容客户端都能接。
+# 完整构建 Setup.exe（需要 Inno Setup 6）
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-windows.ps1
+```
 
-## 开发与测试
+推送 `v*` 标签（例如 `git tag v0.5.0 && git push origin v0.5.0`）或在 GitHub Actions 手动运行 `release` 工作流，会自动跑测试、构建 `HFUT-WebVPN-Gateway-Setup-x64.exe` 与 `SHA256SUMS.txt` 并发布到 Releases。
 
-网关本体零第三方依赖，只有 Node.js 内置模块；自动登录使用本机已装的 Edge/Chrome（无头模式）。验证码 OCR 是可选组件（Release 的 `hfut-ocr-win-x64.zip`，解压到 `vendor/` 并在 config 里 `autoCaptcha: true`），默认不下载、不启用。
+### 可选：验证码自动识别（默认关闭）
+
+默认情况下验证码由置顶小窗人工输入，不加载任何 Python 依赖。如需开启 ddddocr 自动识别：
+
+1. 从 Release 下载可选组件 [hfut-ocr-win-x64.zip](https://github.com/darklight325cell/hfut-webvpn-gateway/releases/download/v1.4.0/hfut-ocr-win-x64.zip)，解压到**数据目录**（安装版为 `%LOCALAPPDATA%\HFUT-WebVPN-Gateway\vendor\`）或仓库根目录 `vendor/`；  
+   若本机已有 Python 3，也可执行 `python -m pip install --target vendor/ocr-lib ddddocr`。
+2. 在控制台「修改配置 → 第 2 步」勾选「启用可选 ddddocr 自动识别验证码」，或在 `config.json` 中设置 `"autoCaptcha": true` 后保存。
+
+### 运行自动测试
 
 ```powershell
 node test/gateway.test.mjs
 ```
 
-测试覆盖：wengine 地址加密（用真实 HFUT CAS 地址校验 token）、模型聚合与 alias、路由改写、只带上游 key、SSE 透传、ticket 过期识别、心跳、换 ticket 恢复、端口被占用时自动换端口。
+### 目录结构
+
+| 路径 | 说明 |
+|---|---|
+| `gateway.mjs` | 网关主体、热更新、管理接口与 CLI |
+| `ui.mjs` / `ui/index.html` | 零依赖内置 Web 控制台与回环安全校验 |
+| `launcher/TrayApp.cs` | 原生 C# 5 托盘启动器、单实例锁、开机自启与验证码弹窗 |
+| `cas-login.mjs` | 无头 Edge/Chrome 自动 CAS 登录 |
+| `captcha-ocr.mjs` | 可选 ddddocr 自动识别（默认关闭） |
+| `scripts/make-icon.ps1` | 生成多尺寸应用图标 `dist/app.ico` |
+| `scripts/build-windows.ps1` | Windows 打包脚本 |
+| `installer/setup.iss` | Inno Setup 6 安装包脚本（免管理员、内置简体中文文案） |
+| `.github/workflows/release.yml` | GitHub Actions 自动构建与发布 `Setup.exe` |
+| `test/gateway.test.mjs` | 零依赖自动测试 |
+
+</details>
+
+## 致谢与许可
 
 实现参考了 [lcandy2/webvpn-converter](https://github.com/lcandy2/webvpn-converter) 的地址改写方案与 [cjq99419/dsh-zju-webvpn](https://github.com/cjq99419/dsh-zju-webvpn) 的 wengine 接入思路。
 
-## 许可
-
-MIT
+[MIT License](LICENSE)
