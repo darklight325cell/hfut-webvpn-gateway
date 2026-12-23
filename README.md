@@ -10,7 +10,7 @@ http://127.0.0.1:18787/v1
 
 它只监听本机，任何支持「自定义 OpenAI 兼容提供商」的软件（Chatbox、Cherry Studio、LobeChat、Open WebUI、VS Code 插件、DeepSeek Harness 等）都能直接接。**不需要装 DSH 插件。**
 
-> 这个仓库不含任何账号、密码、Cookie、API Key 或校内地址。你只使用自己的 HFUT 账号和已获授权的校内服务；本项目不绕过登录或验证码。
+> 这个仓库不含任何账号、密码、Cookie、API Key 或校内地址。你只使用自己的 HFUT 账号和已获授权的校内服务。
 
 ---
 
@@ -45,10 +45,10 @@ git clone https://github.com/darklight325cell/hfut-webvpn-gateway.git
 1. **填校内模型服务的 Base URL**（不是 WebVPN 网址，也不是本项目的地址）。
    你的校内模型平台的「API 接入」页面一般会写「OpenAI 兼容 Base URL」，形如 `http://…/v1`。
    合肥工业大学 AI4S 科研一体化平台在「模型服务 → API 与模型接入」页面能看到它。
-2. **这个服务的 API Key**（如果页面给了；没有就直接回车）。
-3. WebVPN 学号、密码（可选）：填了以后，会话过期会自动 CAS 登录（图片验证码会弹窗让你输入）。
-   不填就跳过，之后用第 4 步的「手动贴 ticket」。
-4. 浏览器打开 <https://webvpn.hfut.edu.cn> 并登录（统一认证）。
+2. **WebVPN 学号、密码**：第一次配置时由你自己输入（密码不回显），用来在会话过期时自动 CAS 登录。
+   验证码会自动识别并填写；识别不了时才弹窗让你输入。这两项可以留空跳过，之后按提示手动贴 ticket。
+3. 接下来程序会自动 CAS 登录并列出模型，完成首次配置。
+4. 如果跳过了自动登录：浏览器打开 <https://webvpn.hfut.edu.cn> 并登录（统一认证）。
    然后按 **F12 → Application（应用）→ Cookies → https://webvpn.hfut.edu.cn → `wengine_vpn_ticketwebvpn_hfut_edu_cn` → 复制 Value**，
    粘贴回窗口回车。窗口不会显示你粘贴的内容。
 
@@ -65,15 +65,14 @@ git clone https://github.com/darklight325cell/hfut-webvpn-gateway.git
 
 **这个窗口要保持打开**；关掉窗口，网关就停了。
 
-## 两个 API Key 别搞混
+## API Key 说明
 
 | 名字 | 哪里来 | 用在哪 |
 |---|---|---|
-| `localApiKey` | 向导**自动生成**（`hfut-…`），不用你提前填 | **客户端里填的 API Key**，用来访问本机 `127.0.0.1:18787` |
-| 上游 API Key | 向导里问的「这个服务的 API Key」；校内模型服务平台发的 | 网关转发时带给上游，可留空（上游不校验时） |
+| `localApiKey` | 向导**自动生成**（`hfut-…`），不问你 | **Harness 模型配置里填的 API Key**，与平时填内网提供商一样，用来访问本机 `127.0.0.1:18787` |
 
-**客户端（agent）里配的是 `localApiKey`，向导会自动生成，不需要你手动输入。**
-向导里那句「这个服务的 API Key」问的是上游模型服务自己的 key，是另一回事，而且可以直接回车跳过。
+**向导不再问任何 API Key。** 你在 Harness 模型配置里填的 API Key，就是这里的 `localApiKey`（向导会在最后打印、也可从 `config.json` 或托盘菜单复制）。
+只有上游确实要额外 key 时，才需要手工在 `config.json` 的 `upstreams[].apiKey` 填（经 WebVPN 访问通常不需要）。
 
 ## 在客户端里怎么填
 
@@ -108,7 +107,7 @@ curl.exe -sS "http://127.0.0.1:18787/v1/chat/completions" `
 - 双击 **`start.cmd`** 即可（会记住上次配置和登录态）。
 - 想要「托盘 UI + 保活」：双击 **`start-tray.cmd`**（或登录自启的计划任务），系统托盘出现小图标。右键菜单可以复制 Base URL/API Key、打开配置、重新登录、重启网关、退出。
   托盘每 4 秒看一次网关；发现 node 进程退出会自动重启。
-- WebVPN 会话过期了：如果配置了账号密码，会自动开无头浏览器填账号密码，并弹窗显示验证码图片让你输入，登录成功后**自动重试刚才的请求**。没有配置账号密码时，双击 **`update-ticket.cmd`** 手动贴 ticket。
+- WebVPN 会话过期了：如果配置了账号密码，会自动开无头浏览器填账号密码，验证码用 ddddocr 自动识别，登录成功后**自动重试刚才的请求**；识别失败时才会弹窗。没有配置账号密码时，双击 **`update-ticket.cmd`** 手动贴 ticket。
 - 想看配置或换模型/换上游：编辑 `config.json`；改完重启（重启托盘/任务，或在托盘菜单点「重启网关」）。
 
 > ⚠️ `start.cmd` 和 `start-tray.cmd` 二选一即可。已经开了 `start.cmd` 的网关窗口时再开托盘，会再起一个网关（端口自适应会选下一个端口）。
@@ -144,13 +143,12 @@ powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File
 
 - 心跳每 4 分钟访问一次 `/user/info`；
 - 发现会话过期（或者任意请求被 302 到 `/login`），用本机已装的 Edge/Chrome 开一个**无头窗口**打开统一认证页面；
-- 自动填学号、密码；页面要求图片验证码时，弹出一个 Windows 小窗口显示验证码图片，你输入 4 位验证码后确定；
+- 自动填学号、密码；页面要求图片验证码时，用 ddddocr 自动识别并填写（识别失败才回退到 Windows 小窗让你输入）；
 - 登录成功后自动取回新的 wengine ticket，重试刚才的请求，并继续心跳。
 
 边界与安全：
 
-- **不绕过验证码**。验证码每次由你本人输入（弹窗）；这是自动化填表，不是破解验证码。
-- 自动 CAS 登录目前是 **Windows only**（因为验证码弹窗用的是 Windows Forms）。
+- 验证码自动识别需要 Python 3 + `ddddocr`；第一次自动登录时若本机没有，程序会 `pip install --target .ocr-lib ddddocr`（约 300 MB）。失败时只能回退到 Windows 弹窗人工输入。
 - 学号/密码以明文存在本机 `config.json` 里（已在 `.gitignore`，不会上传）；不想保存就不填，继续手动贴 ticket。
 - 如果账号还要求额外的短信/动态口令等，程序会在托盘提示登录失败；此时请手动在浏览器登录后 `update-ticket.cmd`。
 
@@ -182,6 +180,7 @@ powershell.exe -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File
 | `wizard.mjs` | 上面的向导（首次填上游 / 账号密码 / 粘 ticket / 打印配置） |
 | `gateway.mjs` | 网关主体 + 命令行：`init` `ticket` `serve` `status` `probe` `relogin` |
 | `cas-login.mjs` | 自动 CAS 登录：无头浏览器填表 + 验证码回调 |
+| `captcha-ocr.mjs` | ddddocr 自动识别验证码（失败才回退弹窗） |
 | `tray.ps1` / `captcha-prompt.ps1` | Windows 托盘保活 UI、验证码弹窗 |
 | `config.example.json` | `config.json` 的示例结构 |
 | `test/gateway.test.mjs` | 零依赖自动测试 |
@@ -242,7 +241,7 @@ node gateway.mjs init     # 重新生成配置文件（已有配置时不会覆�
 网关窗口还在吗？要先双击 `start.cmd` 并看到「网关已启动」，或者托盘正在运行。端口被占用时网关会自动换端口，看窗口/托盘显示的实际地址。
 
 **`webvpn_not_signed_in` 或 `webvpn_session_expired`**
-ticket 没了或过期了：配置了账号密码会自动 CAS 登录（验证码弹窗）；否则浏览器重新登录 WebVPN → 双击 `update-ticket.cmd` → 粘贴新值。
+ticket 没了或过期了：配置了账号密码会自动 CAS 登录（验证码自动识别）；否则浏览器重新登录 WebVPN → 双击 `update-ticket.cmd` → 粘贴新值。
 
 **`unknown_model`**
 模型名要用向导列出的 / `/v1/models` 返回的名字；先调一次 `/v1/models`。
@@ -250,8 +249,8 @@ ticket 没了或过期了：配置了账号密码会自动 CAS 登录（验证�
 **上游 /v1/models 列表为空**
 有些平台不按标准格式返回模型列表。在 `config.json` 的 `upstreams[].models` 里手工写模型 `id`，再重启。
 
-**为什么还问我「这个服务的 API Key」？**
-那是上游模型服务自己的 key，可选；客户端里填的 `localApiKey` 是自动生成的，不需要你输。
+**向导会问我 API Key 吗？**
+不会。 Harness 模型配置里填的 API Key = 网关自动生成的 `localApiKey`；上游若需要 key，在 `config.json` 的 `upstreams[].apiKey` 里补。
 
 **这是 DSH 插件吗？**
 不是。它就是独立的本地 HTTP 服务，任何 OpenAI 兼容客户端都能接。

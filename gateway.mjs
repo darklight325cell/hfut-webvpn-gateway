@@ -30,6 +30,7 @@ import { createInterface } from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { browserCasLogin } from './cas-login.mjs'
+import { recognizeCaptcha } from './captcha-ocr.mjs'
 
 export const DEFAULT_WEBVPN_BASE = 'https://webvpn.hfut.edu.cn'
 export const DEFAULT_COOKIE_NAME = 'wengine_vpn_ticketwebvpn_hfut_edu_cn'
@@ -372,14 +373,39 @@ export function createGateway({ config: rawConfig, stateDir }) {
       state.lastLoginAttemptAt = Date.now()
       log(`WebVPN 会话需要重建，开始自动 CAS 登录${reason ? `（${reason}）` : ''}…`)
       try {
-        const result = await browserCasLogin({
-          baseUrl: config.webvpn.baseUrl,
-          cookieName: config.webvpn.cookieName,
-          username: config.webvpn.username,
-          password: config.webvpn.password,
-          promptCaptcha: async ({ base64 }) => promptCaptchaDesktop(base64),
-          log: (message) => log(`[CAS] ${message}`),
-        })
+        let result = null
+        let lastError = null
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+          try {
+            result = await browserCasLogin({
+              baseUrl: config.webvpn.baseUrl,
+              cookieName: config.webvpn.cookieName,
+              username: config.webvpn.username,
+              password: config.webvpn.password,
+              promptCaptcha: async ({ base64 }) => {
+                try {
+                  const code = recognizeCaptcha(base64, (message) => log(`[CAS] ${message}`))
+                  log(`[CAS] 自动识别验证码：${code}`)
+                  return code
+                } catch (error) {
+                  log(`[CAS] 自动识别失败，改为人工输入：${error instanceof Error ? error.message : String(error)}`)
+                  return promptCaptchaDesktop(base64)
+                }
+              },
+              log: (message) => log(`[CAS] ${message}`),
+            })
+            break
+          } catch (error) {
+            lastError = error
+            const message = error instanceof Error ? error.message : String(error)
+            if (attempt < 3 && message.includes('验证码')) {
+              log(`[CAS] 第 ${attempt} 次验证码没有通过，自动换一张重试`)
+              continue
+            }
+            break
+          }
+        }
+        if (!result) throw lastError ?? new Error('自动 CAS 登录没有完成')
         state.ticket = result.ticket
         state.sessionStatus = 'ok'
         state.updatedAt = Date.now()

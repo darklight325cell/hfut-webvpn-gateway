@@ -76,8 +76,8 @@ async function askCredentials(rl, config) {
   if (!config.webvpn) config.webvpn = {}
   if (config.webvpn.username) return
   console.log('')
-  console.log('可选：保存 WebVPN 学号和密码后，会话过期时程序会自动 CAS 登录。')
-  console.log('（图片验证码仍然需要你输入：会自动弹出验证码图片的小窗口。不填的话以后只需手动贴 ticket。）')
+  console.log('保存 WebVPN 学号和密码后，会话过期时程序会自动 CAS 登录。')
+  console.log('（验证码会自动识别并填写；识别不了时才回退到弹窗让你输入。不填的话以后只需手动贴 ticket。）')
   console.log('（账号密码只保存在本机 config.json 里，该文件已在 .gitignore 中，不会上传。）')
   const username = (await rl.question('WebVPN 学号（直接回车 = 不保存，跳过自动登录）：')).trim()
   if (!username) return
@@ -97,13 +97,12 @@ async function askUpstream(rl, config) {
     if (!validHttpUrl(baseUrl)) console.log('地址看起来不对，需要以 http:// 或 https:// 开头，再试一次。')
   }
   const name = (await rl.question('给它起个名字（直接回车 = 校内模型）：')).trim() || '校内模型'
-  const apiKey = (await rl.question('这个服务的 API Key（没有就直接回车跳过）：')).trim()
   config.upstreams = [{
     id: 'campus',
     name,
     baseUrl,
     via: 'webvpn',
-    apiKey,
+    apiKey: '',
     models: [],
   }]
   saveConfig(config)
