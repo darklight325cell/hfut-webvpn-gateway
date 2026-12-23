@@ -1,5 +1,6 @@
 config.json
 session.json
+runtime.json
 *.tmp
 logs/
 *.log

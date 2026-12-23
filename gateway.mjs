@@ -13,19 +13,23 @@
  *   node gateway.mjs status
  */
 import http from 'node:http'
+import { spawnSync } from 'node:child_process'
 import { createCipheriv, randomBytes, timingSafeEqual } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+
+import { browserCasLogin } from './cas-login.mjs'
 
 export const DEFAULT_WEBVPN_BASE = 'https://webvpn.hfut.edu.cn'
 export const DEFAULT_COOKIE_NAME = 'wengine_vpn_ticketwebvpn_hfut_edu_cn'
@@ -127,6 +131,9 @@ export function normalizeConfig(raw) {
     webvpn: {
       baseUrl: String(webvpn.baseUrl ?? DEFAULT_WEBVPN_BASE).replace(/\/+$/, ''),
       cookieName: String(webvpn.cookieName ?? DEFAULT_COOKIE_NAME),
+      username: String(webvpn.username ?? ''),
+      password: String(webvpn.password ?? ''),
+      autoLogin: webvpn.autoLogin !== false,
       keepAliveMs: Number(webvpn.keepAliveMs ?? DEFAULTS.keepAliveMs),
       firstByteMs: Number(webvpn.firstByteMs ?? DEFAULTS.firstByteMs),
       streamIdleMs: Number(webvpn.streamIdleMs ?? DEFAULTS.streamIdleMs),
@@ -169,6 +176,31 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
+/** Windows 上弹一个带验证码图片的小对话框，返回用户输入的验证码。 */
+function promptCaptchaDesktop(base64) {
+  if (process.platform !== 'win32') {
+    throw new Error('自动登录的验证码弹窗目前只支持 Windows；请用 node gateway.mjs ticket 手动更新 ticket')
+  }
+  const script = join(dirname(fileURLToPath(import.meta.url)), 'captcha-prompt.ps1')
+  if (!existsSync(script)) throw new Error('缺少 captcha-prompt.ps1，无法弹验证码窗口')
+  const imagePath = join(tmpdir(), `hfut-cas-${process.pid}-${Date.now()}.jpg`)
+  writeFileSync(imagePath, Buffer.from(base64, 'base64'))
+  try {
+    const ps = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+    const run = spawnSync(ps, ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', script, imagePath], {
+      encoding: 'utf8',
+      timeout: 125_000,
+      windowsHide: false,
+    })
+    if (run.error) throw run.error
+    const code = String(run.stdout ?? '').trim()
+    if (!code) throw new Error('验证码输入超时或已取消')
+    return code
+  } finally {
+    try { rmSync(imagePath, { force: true }) } catch {}
+  }
+}
+
 /**
  * 创建网关对象。stateDir 用来存 session.json（含 ticket，勿提交/外传）。
  * 不自动 listen，调用方调用 start()。
@@ -192,9 +224,16 @@ export function createGateway({ config: rawConfig, stateDir }) {
     requests: 0,
     proxyErrors: 0,
     startedAt: Date.now(),
+    loginInProgress: false,
+    lastLoginAttemptAt: 0,
+    lastLoginAt: 0,
+    lastLoginError: '',
+    port: 0,
   }
   let heartbeatTimer = null
   let server = null
+  let loginPromise = null
+  let runtimePath = null
 
   // ------------------------------------------------------------- session --
   function readSession() {
@@ -321,10 +360,57 @@ export function createGateway({ config: rawConfig, stateDir }) {
     return { ok: true, username: state.username }
   }
 
+  /**
+   * 用 config.webvpn.username / password 跑一次自动 CAS 登录。
+   * 验证码由 captcha-prompt.ps1 弹窗交给用户输入；同一时间只跑一个登录。
+   */
+  async function tryAutoLogin(reason = '') {
+    if (!config.webvpn.autoLogin || !config.webvpn.username || !config.webvpn.password) return false
+    if (loginPromise) return loginPromise
+    const run = (async () => {
+      state.loginInProgress = true
+      state.lastLoginAttemptAt = Date.now()
+      log(`WebVPN 会话需要重建，开始自动 CAS 登录${reason ? `（${reason}）` : ''}…`)
+      try {
+        const result = await browserCasLogin({
+          baseUrl: config.webvpn.baseUrl,
+          cookieName: config.webvpn.cookieName,
+          username: config.webvpn.username,
+          password: config.webvpn.password,
+          promptCaptcha: async ({ base64 }) => promptCaptchaDesktop(base64),
+          log: (message) => log(`[CAS] ${message}`),
+        })
+        state.ticket = result.ticket
+        state.sessionStatus = 'ok'
+        state.updatedAt = Date.now()
+        state.lastHeartbeatAt = Date.now()
+        state.lastLoginAt = Date.now()
+        state.lastLoginError = ''
+        state.lastError = ''
+        state.lastHeartbeatError = ''
+        writeSession()
+        await fetchUserInfo().catch(() => {})
+        log(`自动 CAS 登录成功：${result.username || state.username || ''}`)
+        return true
+      } catch (error) {
+        state.lastLoginError = error instanceof Error ? error.message : String(error)
+        state.lastError = `自动 CAS 登录失败：${state.lastLoginError}`
+        log(state.lastError)
+        return false
+      } finally {
+        state.loginInProgress = false
+      }
+    })()
+    loginPromise = run
+    void run.then(() => { if (loginPromise === run) loginPromise = null })
+    return run
+  }
+
   // ----------------------------------------------------------- heartbeat --
   async function heartbeat() {
     if (!state.ticket) {
       state.sessionStatus = 'missing'
+      if (await tryAutoLogin('缺少 ticket')) return { ok: true, status: 'ok', relogged: true }
       return { ok: false, status: 'missing' }
     }
     try {
@@ -340,7 +426,8 @@ export function createGateway({ config: rawConfig, stateDir }) {
       if (info.why === 'expired') {
         if (state.sessionStatus !== 'expired') log('心跳：WebVPN 会话已过期，请重新登录并更新 ticket')
         state.sessionStatus = 'expired'
-        state.lastError = 'WebVPN 登录态已过期；请重新登录 https://webvpn.hfut.edu.cn，然后用 node gateway.mjs ticket 更新'
+        state.lastError = 'WebVPN 登录态已过期；需要重新登录（可自动 CAS 登录，或 node gateway.mjs ticket 手动更新）'
+        if (await tryAutoLogin('心跳检测到过期')) return { ok: true, status: 'ok', relogged: true }
         return { ok: false, status: 'expired' }
       }
       state.lastHeartbeatError = `HTTP ${info.why ?? '异常'}`
@@ -393,7 +480,7 @@ export function createGateway({ config: rawConfig, stateDir }) {
 
   function markExpired() {
     state.sessionStatus = 'expired'
-    state.lastError = 'WebVPN 登录态已过期；请重新登录 https://webvpn.hfut.edu.cn，然后用 node gateway.mjs ticket 更新'
+    state.lastError = 'WebVPN 登录态已过期；需要重新登录（自动 CAS 登录，或 node gateway.mjs ticket 手动更新）'
   }
 
   /** 每个上游只取 id 列表；供 /v1/models 聚合与路由发现使用。 */
@@ -555,10 +642,12 @@ export function createGateway({ config: rawConfig, stateDir }) {
   async function proxyModel(req, res, relayPath) {
     state.requests += 1
     if (!state.ticket) {
-      return json(res, 401, errBody(
-        'webvpn_not_signed_in',
-        '还没有 WebVPN ticket：浏览器登录 https://webvpn.hfut.edu.cn 后，把 wengine_vpn_ticketwebvpn_hfut_edu_cn 的 cookie 值通过 node gateway.mjs ticket 贴进来',
-      ))
+      if (!(await tryAutoLogin('请求时没有 ticket'))) {
+        return json(res, 401, errBody(
+          'webvpn_not_signed_in',
+          '还没有 WebVPN ticket：配置 webvpn.username/password 自动 CAS 登录，或用 node gateway.mjs ticket 粘贴 ticket',
+        ))
+      }
     }
     let raw
     try { raw = await readBody(req) } catch (error) {
@@ -605,10 +694,35 @@ export function createGateway({ config: rawConfig, stateDir }) {
 
     if (isLoginRedirect(upstream)) {
       try { await upstream.body?.cancel() } catch {}
-      res.off('close', onClose)
       markExpired()
-      state.proxyErrors += 1
-      return json(res, 401, errBody('webvpn_session_expired', 'WebVPN 会话已过期：请重新登录 https://webvpn.hfut.edu.cn 后更新 ticket（node gateway.mjs ticket）'))
+      const relogged = await tryAutoLogin('代理请求被 302 到 /login')
+      if (!relogged) {
+        res.off('close', onClose)
+        state.proxyErrors += 1
+        return json(res, 401, errBody('webvpn_session_expired', 'WebVPN 会话已过期：重新登录后重试，或配置 webvpn.username/password 以自动 CAS 登录'))
+      }
+      if (closed) return
+      const retryTimer = setTimeout(() => { timeoutKind = 'first-byte'; controller.abort() }, config.webvpn.firstByteMs)
+      try {
+        upstream = await forward(route.upstream, req.method ?? 'POST', relayPath, body, controller.signal, wantStream)
+      } catch (error) {
+        clearTimeout(retryTimer)
+        res.off('close', onClose)
+        state.proxyErrors += 1
+        if (res.headersSent || res.writableEnded) return
+        if (timeoutKind === 'first-byte') {
+          return json(res, 504, errBody('webvpn_timeout', `自动登录后重试上游仍 ${Math.round(config.webvpn.firstByteMs / 1000)} 秒没有响应`))
+        }
+        if (closed) return
+        return json(res, 502, errBody('webvpn_proxy_error', `自动登录后重试失败：${error instanceof Error ? error.message : String(error)}`))
+      }
+      clearTimeout(retryTimer)
+      if (isLoginRedirect(upstream)) {
+        try { await upstream.body?.cancel() } catch {}
+        res.off('close', onClose)
+        state.proxyErrors += 1
+        return json(res, 401, errBody('webvpn_session_expired', '自动 CAS 登录后 WebVPN 仍要求登录，请稍后再试或手动更新 ticket'))
+      }
     }
 
     if (upstream.status === 401 || upstream.status === 403) {
@@ -678,6 +792,14 @@ export function createGateway({ config: rawConfig, stateDir }) {
             lastHeartbeatAt: state.lastHeartbeatAt,
             lastError: state.lastError,
             lastHeartbeatError: state.lastHeartbeatError,
+            autoLogin: {
+              enabled: config.webvpn.autoLogin,
+              configured: Boolean(config.webvpn.username && config.webvpn.password),
+              inProgress: state.loginInProgress,
+              lastAttemptAt: state.lastLoginAttemptAt,
+              lastLoginAt: state.lastLoginAt,
+              lastLoginError: state.lastLoginError,
+            },
           },
           upstreams: config.upstreams.map((up) => ({
             id: up.id, name: up.name, via: up.via, baseUrl: up.baseUrl,
@@ -687,6 +809,7 @@ export function createGateway({ config: rawConfig, stateDir }) {
           requestCount: state.requests,
           proxyErrors: state.proxyErrors,
           startedAt: state.startedAt,
+          port: state.port,
         })
       }
       if (path === '/__gateway/ticket' && req.method === 'POST') {
@@ -700,6 +823,15 @@ export function createGateway({ config: rawConfig, stateDir }) {
         }
       }
       if (path === '/__gateway/ping') return json(res, 200, { ok: true })
+      if (path === '/__gateway/relogin' && req.method === 'POST') {
+        if (!config.webvpn.autoLogin || !config.webvpn.username || !config.webvpn.password) {
+          return json(res, 400, errBody('auto_login_not_configured', '没有配置 webvpn.username / webvpn.password，或 autoLogin=false'))
+        }
+        const ok = await tryAutoLogin('手动触发重新登录')
+        return ok
+          ? json(res, 200, { ok: true, username: state.username })
+          : json(res, 502, errBody('auto_login_failed', state.lastLoginError || '自动登录失败'))
+      }
       if (path === '/v1/models' && req.method === 'GET') return await handleListModels(req, res)
       if (path.startsWith('/v1/') && (req.method === 'POST' || req.method === 'PUT')) return await proxyModel(req, res, path)
       if (path === '/' || path === '') {
@@ -715,28 +847,66 @@ export function createGateway({ config: rawConfig, stateDir }) {
   }
 
   async function start(portOverride) {
-    const port = portOverride ?? config.listen.port
-    server = http.createServer((req, res) => { void handle(req, res) })
-    server.requestTimeout = 0
-    server.headersTimeout = 60_000
-    await new Promise((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(port, config.listen.host, () => { server.off('error', reject); resolve() })
-    })
+    const preferred = portOverride ?? config.listen.port
+    const candidates = preferred === 0
+      ? [0]
+      : Array.from({ length: 20 }, (_, i) => preferred + i).filter((p) => p <= 65535)
+    let lastError = null
+    for (const port of candidates) {
+      const candidate = http.createServer((req, res) => { void handle(req, res) })
+      candidate.requestTimeout = 0
+      candidate.headersTimeout = 60_000
+      try {
+        await new Promise((resolve, reject) => {
+          const onError = (error) => { candidate.off('listening', onListening); reject(error) }
+          const onListening = () => { candidate.off('error', onError); resolve() }
+          candidate.once('error', onError)
+          candidate.once('listening', onListening)
+          candidate.listen(port, config.listen.host)
+        })
+        server = candidate
+        if (preferred !== 0 && port !== preferred) log(`端口 ${preferred} 被占用，自动改用 ${port}`)
+        break
+      } catch (error) {
+        try { candidate.close() } catch {}
+        if (error?.code !== 'EADDRINUSE') throw error
+        lastError = error
+      }
+    }
+    if (!server) throw lastError ?? new Error('没有找到空闲端口')
+
+    state.port = server.address().port
+    try {
+      writeFileSync(join(stateDir, 'runtime.json'), JSON.stringify({
+        pid: process.pid,
+        host: config.listen.host,
+        port: state.port,
+        url: `http://${config.listen.host}:${state.port}/v1`,
+        startedAt: state.startedAt,
+        updatedAt: Date.now(),
+      }, null, 2))
+    } catch (error) {
+      log(`写 runtime.json 失败：${error instanceof Error ? error.message : String(error)}`)
+    }
     startHeartbeat()
-    const addr = server.address()
-    log(`HFUT WebVPN 网关已监听 http://${config.listen.host}:${addr.port}/v1`)
+    if (state.ticket) {
+      setTimeout(() => {
+        void collectModels().catch((error) => log(`启动后拉取模型列表失败：${error instanceof Error ? error.message : String(error)}`))
+      }, 200).unref?.()
+    }
+    log(`HFUT WebVPN 网关已监听 http://${config.listen.host}:${state.port}/v1`)
     log(`ticket: ${state.ticket ? '已加载' : '未设置'}；上游 ${config.upstreams.length} 个`)
-    return { port: addr.port }
+    return { port: state.port }
   }
 
   async function stop() {
     if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null }
     if (server) await new Promise((resolve) => server.close(resolve))
     server = null
+    try { rmSync(join(stateDir, 'runtime.json'), { force: true }) } catch {}
   }
 
-  return { config, state, sessionPath, start, stop, heartbeat, setTicket, handle, collectModels }
+  return { config, state, sessionPath, start, stop, heartbeat, setTicket, handle, collectModels, tryAutoLogin }
 }
 
 // ------------------------------------------------------------------- CLI --
@@ -765,6 +935,7 @@ function printHelp() {
     '  node gateway.mjs ticket [ticket]   验证并保存 WebVPN ticket；省略参数则交互式粘贴',
     '  node gateway.mjs status            查看会话/配置状态',
     '  node gateway.mjs probe             用当前 ticket 逐个探测上游 /v1/models',
+    '  node gateway.mjs relogin           用 config.webvpn 里的账号密码自动 CAS 登录',
     '',
     '环境变量 HFUT_GATEWAY_CONFIG 可指定另一份配置文件路径。',
   ].join('\n'))
@@ -847,7 +1018,12 @@ async function main() {
     // 如果网关已经在跑：顺带热更新内存里的 ticket，不必重启。
     try {
       const host = raw.listen?.host === '::1' ? '[::1]' : (raw.listen?.host ?? '127.0.0.1')
-      const url = `http://${host}:${raw.listen?.port ?? DEFAULTS.port}/__gateway/ticket`
+      let livePort = raw.listen?.port ?? DEFAULTS.port
+      try {
+        const runtime = JSON.parse(readFileSync(join(stateDir, 'runtime.json'), 'utf8'))
+        if (Number.isInteger(runtime.port) && runtime.port > 0) livePort = runtime.port
+      } catch {}
+      const url = `http://${host}:${livePort}/__gateway/ticket`
       const live = await fetch(url, {
         method: 'POST',
         headers: { authorization: `Bearer ${raw.localApiKey}`, 'content-type': 'application/json' },
@@ -884,6 +1060,19 @@ async function main() {
       for (const error of errors) console.log(`  ${error}`)
       process.exitCode = 1
     }
+    return
+  }
+
+  if (cmd === 'relogin') {
+    const gateway = createGateway({ config: raw, stateDir })
+    if (!gateway.config.webvpn.username || !gateway.config.webvpn.password) {
+      console.error('没有配置自动登录：请在 config.json 的 webvpn 下填写 username 和 password（或运行 node wizard.mjs）。')
+      process.exitCode = 1
+      return
+    }
+    const ok = await gateway.tryAutoLogin('命令行触发')
+    console.log(ok ? `自动登录成功：${gateway.state.username || '未知'}` : `自动登录失败：${gateway.state.lastLoginError || '未知错误'}`)
+    if (!ok) process.exitCode = 1
     return
   }
 

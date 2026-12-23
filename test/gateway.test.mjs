@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -242,4 +242,35 @@ test('网关：聚合模型、路由改写、流式透传、ticket 过期后恢�
   assert.equal(status.session.status, 'ok')
   assert.equal(status.session.username, 'student1')
   assert.ok(Array.isArray(status.upstreams))
+})
+
+test('端口自适应：配置的端口被占用时自动用下一个，并写 runtime.json', async (t) => {
+  const blocker = http.createServer((req, res) => res.end('occupied'))
+  const occupied = await listen(blocker)
+  const dir = mkdtempSync(join(tmpdir(), 'hfut-gw-port-'))
+  const gateway = createGateway({
+    stateDir: dir,
+    config: {
+      localApiKey: 'port-test-key',
+      listen: { host: '127.0.0.1', port: occupied },
+      webvpn: { keepAliveMs: 0, heartbeatTimeoutMs: 1000 },
+      upstreams: [],
+    },
+  })
+  t.after(async () => {
+    await gateway.stop().catch(() => {})
+    await new Promise((resolve) => blocker.close(resolve))
+    rmSync(dir, { recursive: true, force: true })
+  })
+  const { port } = await gateway.start()
+  assert.equal(port, occupied + 1)
+  const runtime = JSON.parse(readFileSync(join(dir, 'runtime.json'), 'utf8'))
+  assert.equal(runtime.port, port)
+  assert.equal(runtime.pid, process.pid)
+  const response = await fetch(`http://127.0.0.1:${port}/__gateway/ping`, {
+    headers: { authorization: 'Bearer port-test-key' },
+  })
+  assert.equal(response.status, 200)
+  await gateway.stop()
+  assert.equal(existsSync(join(dir, 'runtime.json')), false)
 })

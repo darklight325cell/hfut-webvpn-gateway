@@ -72,6 +72,20 @@ function validHttpUrl(value) {
   }
 }
 
+async function askCredentials(rl, config) {
+  if (!config.webvpn) config.webvpn = {}
+  if (config.webvpn.username) return
+  console.log('')
+  console.log('可选：保存 WebVPN 学号和密码后，会话过期时程序会自动 CAS 登录。')
+  console.log('（图片验证码仍然需要你输入：会自动弹出验证码图片的小窗口。不填的话以后只需手动贴 ticket。）')
+  console.log('（账号密码只保存在本机 config.json 里，该文件已在 .gitignore 中，不会上传。）')
+  const username = (await rl.question('WebVPN 学号（直接回车 = 不保存，跳过自动登录）：')).trim()
+  if (!username) return
+  config.webvpn.username = username
+  config.webvpn.autoLogin = true
+  saveConfig(config)
+}
+
 async function askUpstream(rl, config) {
   console.log('')
   console.log('第 1 步：填校内模型服务的地址。它必须兼容 OpenAI，一般以 /v1 结尾。')
@@ -148,8 +162,20 @@ async function ensureTicket(gateway, rl) {
     console.log('已过期或暂时不可用，需要更新。')
   }
 
+  if (gateway.config.webvpn.autoLogin && gateway.config.webvpn.username && gateway.config.webvpn.password) {
+    console.log('')
+    console.log('已配置自动登录：正在打开统一认证页面并尝试自动 CAS 登录…')
+    const beat = await gateway.heartbeat()
+    if (beat.status === 'ok') {
+      console.log(`自动登录成功（账号 ${gateway.state.username || '未知'}）。`)
+      return
+    }
+    console.log(`自动登录没有成功：${gateway.state.lastLoginError || '未知原因'}`)
+    console.log('仍可手动贴 ticket：')
+  }
+
   console.log('')
-  console.log('第 2 步：拿 WebVPN ticket（不用把密码交给这个程序）')
+  console.log('第 2 步：拿 WebVPN ticket（浏览器已登录后可复制）')
   console.log('  1. 用浏览器打开 https://webvpn.hfut.edu.cn 并完成统一认证登录；')
   console.log('  2. 按 F12 打开开发者工具；')
   console.log('  3. 选 Application（应用）→ Cookies → https://webvpn.hfut.edu.cn；')
@@ -190,8 +216,17 @@ async function main() {
     } else {
       console.log(`已读配置：${config.upstreams.length} 个上游 → ${config.upstreams.map((u) => u.name || u.id).join('、')}`)
     }
+    await askCredentials(rl, config)
   } finally {
     if (process.stdin.isTTY) rl.close()
+  }
+
+  if (config.webvpn?.username && !config.webvpn?.password) {
+    const password = await askTicketValue(rl, 'WebVPN 密码（不会显示，直接回车跳过）：')
+    if (password) {
+      config.webvpn.password = password.trim()
+      saveConfig(config)
+    }
   }
 
   const gateway = createGateway({ config, stateDir: STATE_DIR })
