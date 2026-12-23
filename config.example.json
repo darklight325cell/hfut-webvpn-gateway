@@ -1,0 +1,24 @@
+{
+  "listen": {
+    "host": "127.0.0.1",
+    "port": 18787
+  },
+  "localApiKey": "hfut-换成你自己的随机串（或直接双击 start.cmd 让它生成）",
+  "webvpn": {
+    "baseUrl": "https://webvpn.hfut.edu.cn",
+    "cookieName": "wengine_vpn_ticketwebvpn_hfut_edu_cn",
+    "keepAliveMs": 240000,
+    "firstByteMs": 120000,
+    "streamIdleMs": 120000
+  },
+  "upstreams": [
+    {
+      "id": "campus",
+      "name": "校内模型",
+      "baseUrl": "http://<校内模型服务器的地址>/v1",
+      "via": "webvpn",
+      "apiKey": "",
+      "models": []
+    }
+  ]
+}

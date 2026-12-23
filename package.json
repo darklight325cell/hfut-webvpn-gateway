@@ -1,0 +1,14 @@
+{
+  "name": "hfut-webvpn-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Loopback-only OpenAI-compatible aggregator for HFUT WebVPN-protected model services",
+  "scripts": {
+    "start": "node gateway.mjs serve",
+    "test": "node test/gateway.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
