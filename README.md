@@ -49,6 +49,9 @@
 
 如果客户端需要选协议，选 **OpenAI Chat Completions**（`openai-completions`）。
 
+> DeepSeek Harness（DSH）的 `hfut` provider 也必须写 `api: openai-completions`（`$HOME/.dsh/profiles/desktop/cordis.patch.yml`）。
+> 校内平台的 `/v1/responses` 流同样会被 WebVPN 截断，用 `openai-responses` 会报 `malformed server-sent event JSON`。
+
 ---
 
 ## 日常使用说明
