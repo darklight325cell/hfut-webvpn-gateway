@@ -170,6 +170,74 @@ function errBody(type, message) {
   return { error: { type, message } }
 }
 
+/**
+ * 把非流式的 chat.completion JSON 转成标准 OpenAI chat.completion.chunk SSE。
+ * 用于绕过 HFUT WebVPN 在约 2 秒后截断上游 SSE 的问题。每个 emitted 事件都是
+ * 单行合法 JSON + 空行，最后一个事件是 data: [DONE]。
+ */
+export function buildChatSseEvents(data, includeUsage = true) {
+  const events = []
+  const id = String(data?.id || `chatcmpl-${Date.now()}`)
+  const created = Number(data?.created) || Math.floor(Date.now() / 1000)
+  const model = String(data?.model || '')
+  const fingerprint = data?.system_fingerprint
+  const emit = (payload) => {
+    if (fingerprint && payload.system_fingerprint === undefined) payload.system_fingerprint = fingerprint
+    events.push(`data: ${JSON.stringify(payload)}\n\n`)
+  }
+  const emitDelta = (index, delta, finishReason = null) => {
+    emit({
+      id,
+      object: 'chat.completion.chunk',
+      created,
+      model,
+      choices: [{ index, delta, finish_reason: finishReason }],
+    })
+  }
+
+  for (const [choicePosition, choice] of (Array.isArray(data?.choices) ? data.choices : []).entries()) {
+    const index = Number.isInteger(choice?.index) ? choice.index : choicePosition
+    const message = choice?.message || {}
+    emitDelta(index, { role: message.role || 'assistant', content: '' })
+
+    const reasoning = message.reasoning_content ?? message.reasoning
+    if (typeof reasoning === 'string' && reasoning) {
+      emitDelta(index, { reasoning_content: reasoning })
+    }
+    if (typeof message.content === 'string' && message.content) {
+      emitDelta(index, { content: message.content })
+    }
+    if (Array.isArray(message.tool_calls)) {
+      for (const [toolIndex, tool] of message.tool_calls.entries()) {
+        emitDelta(index, {
+          tool_calls: [{
+            index: toolIndex,
+            id: tool?.id ?? `call_${toolIndex}`,
+            type: tool?.type || 'function',
+            function: { name: tool?.function?.name || '', arguments: '' },
+          }],
+        })
+        const args = typeof tool?.function?.arguments === 'string' ? tool.function.arguments : ''
+        if (args) emitDelta(index, { tool_calls: [{ index: toolIndex, function: { arguments: args } }] })
+      }
+    }
+    emitDelta(index, {}, choice?.finish_reason ?? 'stop')
+  }
+
+  if (includeUsage && data?.usage) {
+    emit({
+      id,
+      object: 'chat.completion.chunk',
+      created,
+      model,
+      choices: [],
+      usage: data.usage,
+    })
+  }
+  events.push('data: [DONE]\n\n')
+  return events
+}
+
 function parseCookieHeader(raw) {
   const out = []
   for (const part of String(raw).split(';')) {
@@ -832,8 +900,21 @@ export function createGateway({ config: rawConfig, stateDir, configPath, uiToken
       return json(res, 404, errBody('unknown_model', `未知模型 ${model}。可用模型：${known.join(', ') || '（无）'}；请先 GET /v1/models`))
     }
     if (payload.model !== route.upstreamModel) payload.model = route.upstreamModel
-    const body = Buffer.from(JSON.stringify(payload))
-    const wantStream = payload.stream === true || String(req.headers.accept || '').includes('text/event-stream')
+    let body = Buffer.from(JSON.stringify(payload))
+    let wantStream = payload.stream === true || String(req.headers.accept || '').includes('text/event-stream')
+    let bridgeChatStream = false
+    let includeUsage = true
+    // HFUT WebVPN 会在约 2 秒后截断上游 SSE，表现为永远没有 finish_reason / [DONE]，
+    // 有时还会截在半个 JSON 上（OpenAI SDK 报 malformed server-sent event JSON）。
+    // chat/completions 的流式请求因此改为：上游非流式拉完整响应，再在本地合成为标准 SSE。
+    if (payload.stream === true && relayPath.replace(/\/+$/, '') === '/v1/chat/completions') {
+      bridgeChatStream = true
+      includeUsage = payload.stream_options?.include_usage !== false
+      payload = { ...payload, stream: false }
+      delete payload.stream_options
+      body = Buffer.from(JSON.stringify(payload))
+      wantStream = false
+    }
 
     const controller = new AbortController()
     let timeoutKind = ''
@@ -890,6 +971,31 @@ export function createGateway({ config: rawConfig, stateDir, configPath, uiToken
         state.proxyErrors += 1
         return json(res, 401, errBody('webvpn_session_expired', '自动 CAS 登录后 WebVPN 仍要求登录，请稍后再试或手动更新 ticket'))
       }
+    }
+
+    if (bridgeChatStream && upstream.status === 200) {
+      let data
+      try {
+        data = await upstream.json()
+      } catch (error) {
+        res.off('close', onClose)
+        if (closed) return
+        state.proxyErrors += 1
+        return json(res, 502, errBody('upstream_invalid_json', `上游非流式响应不是合法 JSON：${error instanceof Error ? error.message : String(error)}`))
+      }
+      if (closed) return
+      const events = buildChatSseEvents(data, includeUsage)
+      res.writeHead(200, {
+        'content-type': 'text/event-stream; charset=utf-8',
+        'cache-control': 'no-cache, no-transform',
+        'x-accel-buffering': 'no',
+      })
+      res.flushHeaders?.()
+      res.socket?.setNoDelay?.(true)
+      for (const event of events) res.write(event)
+      res.end()
+      res.off('close', onClose)
+      return
     }
 
     if (upstream.status === 401 || upstream.status === 403) {

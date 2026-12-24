@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { createGateway, normalizeConfig, toWebvpnUrl } from '../gateway.mjs'
+import { buildChatSseEvents, createGateway, normalizeConfig, toWebvpnUrl } from '../gateway.mjs'
 import { revealConfigSecrets } from '../secret-store.mjs'
 
 const COOKIE = 'wengine_vpn_ticketwebvpn_hfut_edu_cn'
@@ -114,6 +114,36 @@ test('旧版 15 秒 modelsTimeoutMs 自动升级到 60 秒，自定义值保留'
   assert.equal(normalizeConfig({ localApiKey: 'x', upstreams: [] }).webvpn.modelsTimeoutMs, 60000)
 })
 
+test('非流式 completion 合成为标准 SSE：content/reasoning/tool_calls/usage/[DONE]', () => {
+  const events = buildChatSseEvents({
+    id: 'c1', created: 123, model: 'm',
+    choices: [{
+      index: 0,
+      message: {
+        role: 'assistant', reasoning_content: '想一想', content: '你好',
+        tool_calls: [{ id: 'tc1', type: 'function', function: { name: 'get_weather', arguments: '{"city":"北京"}' } }],
+      },
+      finish_reason: 'tool_calls',
+    }],
+    usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 },
+  })
+  assert.equal(events.at(-1), 'data: [DONE]\n\n')
+  for (const event of events.slice(0, -1)) {
+    assert.ok(event.startsWith('data: ') && event.endsWith('\n\n'))
+  }
+  const chunks = events.slice(0, -1).map((event) => JSON.parse(event.slice(6)))
+  assert.equal(chunks[0].object, 'chat.completion.chunk')
+  assert.equal(chunks.find((c) => c.choices?.[0]?.delta?.reasoning_content)?.choices[0].delta.reasoning_content, '想一想')
+  assert.equal(chunks.find((c) => c.choices?.[0]?.delta?.content === '你好')?.choices[0].delta.content, '你好')
+  const toolStart = chunks.find((c) => c.choices?.[0]?.delta?.tool_calls?.[0]?.function?.name)
+  const toolArgs = chunks.find((c) => c.choices?.[0]?.delta?.tool_calls?.[0]?.function?.arguments)
+  assert.equal(toolStart.choices[0].delta.tool_calls[0].id, 'tc1')
+  assert.equal(toolArgs.choices[0].delta.tool_calls[0].function.arguments, '{"city":"北京"}')
+  assert.equal(chunks.at(-2).choices[0].finish_reason, 'tool_calls')
+  assert.deepEqual(chunks.at(-1).usage, { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 })
+  assert.equal(chunks.at(-1).choices.length, 0)
+})
+
 test('网关：聚合模型、路由改写、流式透传、ticket 过期后恢复', async (t) => {
   const mock = await createMock()
   const dir = mkdtempSync(join(tmpdir(), 'hfut-gw-'))
@@ -209,15 +239,20 @@ test('网关：聚合模型、路由改写、流式透传、ticket 过期后恢�
   assert.equal(r.status, 404)
   assert.equal((await r.json()).error.type, 'unknown_model')
 
-  // SSE 流透传
+  // chat/completions 的 SSE：WebVPN 会截断上游流，因此由网关非流式拉全后本地合成标准 SSE
   r = await fetch(`${base}/v1/chat/completions`, {
     method: 'POST', headers: auth, body: JSON.stringify({ model: 'alpha-m1', stream: true, messages: [{ role: 'user', content: 'ping' }] }),
   })
   assert.equal(r.status, 200)
   assert.match(r.headers.get('content-type') ?? '', /text\/event-stream/)
   const text = await r.text()
-  assert.ok(text.includes('"content":"hi"'))
+  assert.ok(text.includes('"content":"pong"'))
+  assert.ok(text.includes('"finish_reason":"stop"'))
   assert.ok(text.includes('[DONE]'))
+  assert.equal(JSON.parse(mock.state.calls.filter((c) => c.targetPath === '/a/v1/chat/completions').at(-1).body).stream, false)
+  for (const line of text.split('\n')) {
+    if (line.startsWith('data: ') && line !== 'data: [DONE]') assert.doesNotThrow(() => JSON.parse(line.slice(6)))
+  }
 
   // 模拟 WebVPN ticket 失效：上游改成只认 ticket-2
   mock.state.ticket = 'ticket-2'
