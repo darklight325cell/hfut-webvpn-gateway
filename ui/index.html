@@ -449,7 +449,7 @@
           </div>
         </div>
         <div id="modelsList" class="models"></div>
-        <div id="modelsEmpty" class="muted hidden">暂未获取到模型。请确认已登录 WebVPN，然后点击「刷新模型」。</div>
+        <div id="modelsEmpty" class="muted hidden">暂未获取到模型。请确认已登录 WebVPN、已填写上游 API Key，然后点击「刷新模型」。</div>
         <div id="testResult" class="result-box hidden"></div>
       </div>
 
@@ -461,7 +461,7 @@
     <!-- 引导 / 配置卡片 -->
     <section id="configCard" class="card">
       <div class="card-head">
-        <h2 id="configHeading">首次配置（只需 2 步）</h2>
+        <h2 id="configHeading">首次配置（3 步）</h2>
         <button id="cancelEditBtn" class="ghost sm hidden">收起</button>
       </div>
 
@@ -473,8 +473,20 @@
         </div>
       </div>
 
+      <div class="field">
+        <label class="field-label" for="primaryKey"><span class="step-tag">第 2 步</span>上游 API Key</label>
+        <input id="primaryKey" type="password" class="mono" placeholder="AI4S 平台「模型服务 → API 密钥」里复制（sk-...）">
+        <div class="hint">
+          AI4S 平台的模型接口现在要求 API Key，不填会返回 401「缺少 API Key」。到平台「模型服务 → API 密钥」页面复制一个填这里；
+          如果服务不需要 Key 可以留空。密钥只保存在本机 config.json。
+        </div>
+        <label class="checkbox-row hidden" id="primaryClearKeyRow">
+          <input type="checkbox" id="primaryClearKey"> 清除已保存的上游 API Key
+        </label>
+      </div>
+
       <details class="adv" id="advDetails">
-        <summary>高级 / 多上游设置（可选：改名、填上游 API Key、添加多个服务）</summary>
+        <summary>高级 / 多上游设置（可选：改名、添加多个服务）</summary>
         <div id="extraUpstreams" style="margin-top:8px;"></div>
         <div class="grid-2" style="margin-top:10px;">
           <div class="field" style="margin-bottom:0;">
@@ -489,13 +501,6 @@
             </select>
           </div>
         </div>
-        <div class="field" style="margin-top:10px; margin-bottom:0;">
-          <label class="field-label" for="primaryKey">上游 API Key（经 WebVPN 通常留空）</label>
-          <input id="primaryKey" type="password" class="mono" placeholder="留空表示不修改或不需要">
-          <label class="checkbox-row hidden" id="primaryClearKeyRow">
-            <input type="checkbox" id="primaryClearKey"> 清除已保存的上游 API Key
-          </label>
-        </div>
         <div style="margin-top:10px;">
           <button id="addUpstreamBtn" type="button" class="sm">+ 添加更多上游</button>
         </div>
@@ -504,7 +509,7 @@
       <div class="divider"></div>
 
       <div class="field" style="margin-bottom:8px;">
-        <label class="field-label"><span class="step-tag">第 2 步</span>WebVPN 登录方式</label>
+        <label class="field-label"><span class="step-tag">第 3 步</span>WebVPN 登录方式</label>
         <div class="tabs">
           <button id="tabAutoBtn" type="button" class="active">自动登录（推荐）</button>
           <button id="tabTicketBtn" type="button">手动粘贴 Ticket</button>
@@ -721,7 +726,7 @@
       $('configCard').classList.toggle('hidden', !configExpanded);
     } else {
       $('clientCard').classList.add('hidden');
-      $('configHeading').textContent = '首次配置（只需 2 步）';
+      $('configHeading').textContent = '首次配置（3 步）';
       $('cancelEditBtn').classList.add('hidden');
       $('configCard').classList.remove('hidden');
     }
@@ -822,7 +827,7 @@
     $('primaryName').value = first.name || '校内模型';
     $('primaryVia').value = first.via === 'direct' ? 'direct' : 'webvpn';
     $('primaryKey').value = '';
-    $('primaryKey').placeholder = first.hasApiKey ? '已保存上游 API Key（留空保持不变）' : '留空表示不需要';
+    $('primaryKey').placeholder = first.hasApiKey ? '已保存上游 API Key（留空保持不变）' : 'AI4S 平台「模型服务 → API 密钥」里复制';
     $('primaryClearKeyRow').classList.toggle('hidden', !first.hasApiKey);
     $('primaryClearKey').checked = false;
 
@@ -930,7 +935,11 @@
 
       const modelCount = (res.discoveredModels || []).length;
       if (res.errors && res.errors.length) {
-        showBanner($('saveMsg'), 'warn', '配置已保存，但获取模型时遇到问题：' + res.errors.join('；'));
+        const errText = res.errors.join('；');
+        const hint = /api key/i.test(errText)
+          ? '上游要求 API Key：请在第 2 步填入 AI4S 平台的 API 密钥后重新保存。'
+          : '';
+        showBanner($('saveMsg'), 'warn', '配置已保存，但获取模型时遇到问题：' + (hint ? hint + ' ' : '') + errText);
       } else if (res.loginError) {
         showBanner($('saveMsg'), 'warn', '配置已保存，自动登录未完成：' + res.loginError);
       } else {
