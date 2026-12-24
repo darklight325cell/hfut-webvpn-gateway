@@ -51,7 +51,7 @@ const DEFAULTS = {
   firstByteMs: 120_000,
   streamIdleMs: 120_000,
   heartbeatTimeoutMs: 20_000,
-  modelsTimeoutMs: 15_000,
+  modelsTimeoutMs: 60_000,
 }
 
 export function defaultConfigPath() {
