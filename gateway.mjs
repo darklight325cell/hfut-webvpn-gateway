@@ -128,6 +128,9 @@ export function normalizeConfig(raw) {
     if (ids.has(up.id)) throw new Error(`upstream id 重复：${up.id}`)
     ids.add(up.id)
   }
+  // 旧版默认的 15 秒对学校当前的 /v1/models 响应太短（实测可达约 50 秒）；
+  // 旧配置里若仍写着 15 秒，升级时自动提升到 60 秒，其它自定义值保持不变。
+  const configuredModelsTimeout = Number(webvpn.modelsTimeoutMs ?? DEFAULTS.modelsTimeoutMs)
   return {
     listen: { host, port: bindPort },
     localApiKey,
@@ -142,7 +145,7 @@ export function normalizeConfig(raw) {
       firstByteMs: Number(webvpn.firstByteMs ?? DEFAULTS.firstByteMs),
       streamIdleMs: Number(webvpn.streamIdleMs ?? DEFAULTS.streamIdleMs),
       heartbeatTimeoutMs: Number(webvpn.heartbeatTimeoutMs ?? DEFAULTS.heartbeatTimeoutMs),
-      modelsTimeoutMs: Number(webvpn.modelsTimeoutMs ?? DEFAULTS.modelsTimeoutMs),
+      modelsTimeoutMs: configuredModelsTimeout === 15_000 ? 60_000 : configuredModelsTimeout,
     },
     upstreams: normalizedUpstreams,
   }
@@ -434,6 +437,11 @@ export function createGateway({ config: rawConfig, stateDir, configPath, uiToken
         writeSession()
         await fetchUserInfo().catch(() => {})
         log(`自动 CAS 登录成功：${result.username || state.username || ''}`)
+        // 重新登录成功后原来的模型发现缓存是空的；补一次后台拉取，
+        // 避免界面/客户端在下次主动刷新前一直显示“没有模型”。
+        setTimeout(() => {
+          void collectModels().catch((error) => log(`登录后拉取模型列表失败：${error instanceof Error ? error.message : String(error)}`))
+        }, 200).unref?.()
         return true
       } catch (error) {
         state.lastLoginError = error instanceof Error ? error.message : String(error)

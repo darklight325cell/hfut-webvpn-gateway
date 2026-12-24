@@ -108,6 +108,12 @@ test('验证码自动识别默认可选关闭，显式 autoCaptcha=true 才开',
   assert.equal(normalizeConfig({ localApiKey: 'x', upstreams: [], webvpn: { autoCaptcha: true } }).webvpn.autoCaptcha, true)
 })
 
+test('旧版 15 秒 modelsTimeoutMs 自动升级到 60 秒，自定义值保留', () => {
+  assert.equal(normalizeConfig({ localApiKey: 'x', upstreams: [], webvpn: { modelsTimeoutMs: 15000 } }).webvpn.modelsTimeoutMs, 60000)
+  assert.equal(normalizeConfig({ localApiKey: 'x', upstreams: [], webvpn: { modelsTimeoutMs: 30000 } }).webvpn.modelsTimeoutMs, 30000)
+  assert.equal(normalizeConfig({ localApiKey: 'x', upstreams: [] }).webvpn.modelsTimeoutMs, 60000)
+})
+
 test('网关：聚合模型、路由改写、流式透传、ticket 过期后恢复', async (t) => {
   const mock = await createMock()
   const dir = mkdtempSync(join(tmpdir(), 'hfut-gw-'))
