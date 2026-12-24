@@ -98,6 +98,7 @@
 
 - **零第三方 npm 依赖**：核心网关与控制台页面全部使用 Node.js 内置模块与原生 HTML/JS。
 - **本机安全隔离**：仅监听 `127.0.0.1`；`/v1/*` 严格校验 `localApiKey`；控制台管理接口使用独立临时 `uiToken` 与 `Host`/`Origin` 回环校验；管理接口不回显密码明文。
+- **Windows 凭据加密**：`config.json` 中的 WebVPN 密码与上游 API Key 使用当前 Windows 用户的 DPAPI 加密保存（`dpapi:…`），旧版明文配置加载时自动迁移。只有同一台电脑、同一个 Windows 用户能解密；macOS/Linux 源码模式仍为普通本地配置文件。
 - **多上游聚合与流式透传**：支持配置多个校内上游，`/v1/models` 自动聚合，SSE 流式输出逐块透传。
 - **会话保温与自动重登**：每 4 分钟检查 `/user/info`；会话过期时自动用本机已装 Edge/Chrome 无头模式完成 CAS 登录并重试当前请求。
 

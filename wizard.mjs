@@ -11,6 +11,7 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 
 import { createGateway, DEFAULT_COOKIE_NAME, DEFAULT_WEBVPN_BASE } from './gateway.mjs'
+import { protectConfigSecrets, revealConfigSecrets } from './secret-store.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CONFIG_PATH = process.env.HFUT_GATEWAY_CONFIG || join(HERE, 'config.json')
@@ -45,16 +46,16 @@ function makeConfig() {
 }
 
 function saveConfig(config) {
-  writeFileSync(CONFIG_PATH, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 })
+  writeFileSync(CONFIG_PATH, JSON.stringify(protectConfigSecrets(config), null, 2) + '\n', { mode: 0o600 })
   console.log(`已保存配置：${CONFIG_PATH}`)
 }
 
 function loadOrCreateConfig() {
   if (existsSync(CONFIG_PATH)) {
     try {
-      return JSON.parse(readFileSync(CONFIG_PATH, 'utf8'))
+      return revealConfigSecrets(JSON.parse(readFileSync(CONFIG_PATH, 'utf8')))
     } catch (error) {
-      throw new Error(`配置文件 ${CONFIG_PATH} 不是合法 JSON：${error instanceof Error ? error.message : error}`)
+      throw new Error(`读取配置失败（JSON 格式错误或 Windows DPAPI 解密失败）：${CONFIG_PATH}：${error instanceof Error ? error.message : error}`)
     }
   }
   console.log('第一次使用：会生成 config.json（里面只存随机生成的本地 API Key，不存你的 HFUT 密码）。')

@@ -32,6 +32,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { browserCasLogin } from './cas-login.mjs'
 import { hasOcrFiles, recognizeCaptcha } from './captcha-ocr.mjs'
 import { isAllowedLocalHost, isAllowedOrigin, loadUiHtml } from './ui.mjs'
+import { hasPlaintextSecrets, protectConfigSecrets, revealConfigSecrets } from './secret-store.mjs'
 
 export const DEFAULT_WEBVPN_BASE = 'https://webvpn.hfut.edu.cn'
 export const DEFAULT_COOKIE_NAME = 'wengine_vpn_ticketwebvpn_hfut_edu_cn'
@@ -715,7 +716,7 @@ export function createGateway({ config: rawConfig, stateDir, configPath, uiToken
 
     mkdirSync(dirname(resolvedConfigPath), { recursive: true })
     const tmp = `${resolvedConfigPath}.${process.pid}.tmp`
-    writeFileSync(tmp, JSON.stringify(normalized, null, 2) + '\n', { mode: 0o600 })
+    writeFileSync(tmp, JSON.stringify(protectConfigSecrets(normalized), null, 2) + '\n', { mode: 0o600 })
     renameSync(tmp, resolvedConfigPath)
 
     config.listen = normalized.listen
@@ -1265,9 +1266,21 @@ function loadConfigOrExit(configPath) {
     process.exit(1)
   }
   try {
-    return JSON.parse(readFileSync(configPath, 'utf8'))
+    const parsed = JSON.parse(readFileSync(configPath, 'utf8'))
+    const revealed = revealConfigSecrets(parsed)
+    if (process.platform === 'win32' && hasPlaintextSecrets(parsed)) {
+      try {
+        const tmp = `${configPath}.${process.pid}.migrate.tmp`
+        writeFileSync(tmp, JSON.stringify(protectConfigSecrets(revealed), null, 2) + '\n', { mode: 0o600 })
+        renameSync(tmp, configPath)
+        console.log('已用 Windows DPAPI（当前用户）加密 config.json 中的密码与上游 API Key')
+      } catch (error) {
+        console.error(`Windows DPAPI 加密旧配置失败（明文仍可用，下次保存会再试）：${error instanceof Error ? error.message : error}`)
+      }
+    }
+    return revealed
   } catch (error) {
-    console.error(`配置文件不是合法 JSON：${configPath}\n${error instanceof Error ? error.message : error}`)
+    console.error(`读取配置失败（JSON 格式错误或 Windows DPAPI 解密失败）：${configPath}\n${error instanceof Error ? error.message : error}`)
     process.exit(1)
   }
 }

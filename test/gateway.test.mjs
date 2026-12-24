@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { createGateway, normalizeConfig, toWebvpnUrl } from '../gateway.mjs'
+import { revealConfigSecrets } from '../secret-store.mjs'
 
 const COOKIE = 'wengine_vpn_ticketwebvpn_hfut_edu_cn'
 const LOCAL_KEY = 'test-local-key'
@@ -394,9 +395,18 @@ test('Web 控制台、安全隔离、配置热更新、模型发现与测试对�
   assert.ok(updated.discoveredModels.includes('m1'))
 
   // 确认配置已原子落盘且可正常发起对话
-  const saved = JSON.parse(readFileSync(configPath, 'utf8'))
+  const savedRawText = readFileSync(configPath, 'utf8')
+  const savedRaw = JSON.parse(savedRawText)
+  const saved = revealConfigSecrets(savedRaw)
   assert.equal(saved.upstreams.length, 1)
   assert.equal(saved.webvpn.password, 'super-secret-password')
+  assert.equal(saved.upstreams[0].apiKey, 'key-a')
+  if (process.platform === 'win32') {
+    assert.ok(savedRaw.webvpn.password.startsWith('dpapi:'))
+    assert.ok(savedRaw.upstreams[0].apiKey.startsWith('dpapi:'))
+    assert.ok(!savedRawText.includes('super-secret-password'))
+    assert.ok(!savedRawText.includes('key-a'))
+  }
 
   // POST /__gateway/discover
   r = await fetch(`${base}/__gateway/discover`, { method: 'POST', headers: uiAuth })
