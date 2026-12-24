@@ -247,9 +247,6 @@ export async function browserCasLogin(options) {
       'typeof isCodeShow !== "undefined" ? Boolean(isCodeShow) : !document.querySelector("#required-code")',
     )
 
-    const baseCookies = await page.cookies([`${baseUrl.replace(/\/+$/, '')}/`]).catch(() => [])
-    const ticketBefore = pickTicket(baseCookies, cookieName)
-
     let captcha = ''
     if (needCaptcha) {
       log('本次 CAS 登录需要输入图片验证码')
@@ -324,7 +321,10 @@ export async function browserCasLogin(options) {
 
       const cookies = await page.cookies([`${baseUrl.replace(/\/+$/, '')}/`]).catch(() => [])
       const candidate = pickTicket(cookies, cookieName)
-      if (candidate && candidate !== ticketBefore && await ticketIsValid(baseUrl, cookieName, candidate)) {
+      // 注意：HFUT 登录成功后 wengine ticket 的值不一定变化（同一个 ticket
+      // 在服务端变成已认证状态），所以不能用「ticket 变了没有」来判断成功，
+      // 必须在提交后真的请求 /user/info 验证。
+      if (candidate && await ticketIsValid(baseUrl, cookieName, candidate)) {
         const info = await fetch(`${baseUrl.replace(/\/+$/, '')}/user/info`, {
           headers: { accept: 'application/json', cookie: `${cookieName}=${candidate}` },
         }).then((r) => r.json()).catch(() => ({}))
