@@ -35,19 +35,22 @@ New-Item -ItemType Directory -Force -Path $uiOutDir | Out-Null
 # 1. Generate multi-resolution icon
 & (Join-Path $PSScriptRoot 'make-icon.ps1') -OutPath $iconPath
 
-# 2. Copy gateway runtime files
-$files = @(
-    'gateway.mjs',
-    'cas-login.mjs',
-    'captcha-ocr.mjs',
+# 2. Copy gateway runtime files (auto-include all root *.mjs so new modules are never missed)
+$mjsFiles = Get-ChildItem -LiteralPath $root -Filter '*.mjs' -File | Sort-Object Name
+foreach ($file in $mjsFiles) {
+    Write-Host "Bundling module: $($file.Name)"
+    Copy-Item -LiteralPath $file.FullName -Destination (Join-Path $appDir $file.Name) -Force
+}
+$extraFiles = @(
     'captcha-prompt.ps1',
-    'ui.mjs',
     'package.json',
     'LICENSE'
 )
-foreach ($f in $files) {
+foreach ($f in $extraFiles) {
+    Write-Host "Bundling asset: $f"
     Copy-Item -LiteralPath (Join-Path $root $f) -Destination (Join-Path $appDir $f) -Force
 }
+Write-Host "Bundling asset: ui\index.html"
 Copy-Item -LiteralPath (Join-Path $root 'ui\index.html') -Destination (Join-Path $uiOutDir 'index.html') -Force
 
 # 3. Bundle single node.exe
@@ -101,6 +104,65 @@ if ($LASTEXITCODE -ne 0) {
     throw "csc.exe failed with exit code $LASTEXITCODE"
 }
 Write-Host "Built: $exeOut"
+
+# 4.5 Mandatory smoke test on the built bundle before packaging
+Write-Host "Running built-bundle smoke test..."
+$smokeScript = @'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+const appDir = process.argv[1]
+const tmp = mkdtempSync(join(tmpdir(), 'hfut-bundle-smoke-'))
+const cfgPath = join(tmp, 'config.json')
+const rtPath = join(tmp, 'runtime.json')
+let stdout = ''
+let stderr = ''
+const child = spawn(process.execPath, ['gateway.mjs', 'serve', '--auto-init'], {
+  cwd: appDir,
+  env: { ...process.env, HFUT_GATEWAY_CONFIG: cfgPath, HFUT_DATA_DIR: tmp },
+  stdio: ['ignore', 'pipe', 'pipe'],
+})
+child.stdout.on('data', (d) => { stdout += d.toString() })
+child.stderr.on('data', (d) => { stderr += d.toString() })
+let exited = false
+let exitCode = null
+child.on('exit', (code) => { exited = true; exitCode = code })
+
+try {
+  const deadline = Date.now() + 15000
+  while (Date.now() < deadline && !existsSync(rtPath)) {
+    if (exited) throw new Error(`Gateway exited early (code=${exitCode})\nstdout:\n${stdout}\nstderr:\n${stderr}`)
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  if (!existsSync(rtPath)) {
+    throw new Error(`Timed out waiting for runtime.json\nstdout:\n${stdout}\nstderr:\n${stderr}`)
+  }
+  const rt = JSON.parse(readFileSync(rtPath, 'utf8'))
+  const base = `http://127.0.0.1:${rt.port}`
+  const uiRes = await fetch(`${base}/ui`)
+  if (uiRes.status !== 200) throw new Error(`GET /ui returned ${uiRes.status}`)
+  const stRes = await fetch(`${base}/__gateway/status`, {
+    headers: { authorization: `Bearer ${rt.uiToken}` },
+  })
+  if (stRes.status !== 200) throw new Error(`GET /__gateway/status returned ${stRes.status}`)
+  const st = await stRes.json()
+  if (!st || st.ok !== true) throw new Error(`Unexpected status payload: ${JSON.stringify(st)}`)
+  console.log(`Bundle smoke test OK (port=${rt.port}, ui=200, status=ok)`)
+} finally {
+  if (!exited) {
+    child.kill('SIGTERM')
+    await new Promise((r) => setTimeout(r, 300))
+    if (!exited) child.kill('SIGKILL')
+  }
+  try { rmSync(tmp, { recursive: true, force: true }) } catch {}
+}
+'@
+& $nodeDest --input-type=module -e $smokeScript $appDir
+if ($LASTEXITCODE -ne 0) {
+    throw "Built-bundle smoke test failed with exit code $LASTEXITCODE"
+}
 
 # 5. Optional portable zip
 if ($IncludePortable) {

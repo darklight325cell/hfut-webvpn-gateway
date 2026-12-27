@@ -247,6 +247,7 @@ namespace HfutWebVpnGateway
         private readonly object _logLock = new object();
 
         private NotifyIcon _notify;
+        private Control _uiControl;
         private ToolStripMenuItem _statusItem;
         private ToolStripMenuItem _autostartItem;
         private System.Windows.Forms.Timer _timer;
@@ -254,12 +255,15 @@ namespace HfutWebVpnGateway
         private bool _exiting;
         private bool _openedInitialUi;
         private bool _pollBusy;
+        private bool _gatewayReady;
+        private bool _startupFailed;
         private string _lastState = "";
         private string _lastBaseUrl = "";
         private string _lastApiKey = "";
         private string _lastUiToken = "";
         private int _lastPort = 18787;
         private bool _crashLimitNotified;
+        private readonly List<string> _recentErrors = new List<string>();
         private readonly List<DateTime> _restartTimes = new List<DateTime>();
 
         private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
@@ -353,6 +357,10 @@ namespace HfutWebVpnGateway
 
         private void BuildTrayUi()
         {
+            _uiControl = new Control();
+            IntPtr unusedHandle = _uiControl.Handle;
+            if (unusedHandle == IntPtr.Zero) { }
+
             _notify = new NotifyIcon();
             try
             {
@@ -411,11 +419,20 @@ namespace HfutWebVpnGateway
             };
             menu.Items.Add(openDataItem);
 
+            ToolStripMenuItem openLogItem = new ToolStripMenuItem("打开网关日志");
+            openLogItem.Click += delegate { OpenGatewayLog(); };
+            menu.Items.Add(openLogItem);
+
             ToolStripMenuItem restartItem = new ToolStripMenuItem("重启网关");
             restartItem.Click += delegate
             {
                 _restartTimes.Clear();
                 _crashLimitNotified = false;
+                _startupFailed = false;
+                _gatewayReady = false;
+                lock (_recentErrors) { _recentErrors.Clear(); }
+                _statusItem.Text = "状态：正在启动…";
+                _notify.Text = "HFUT WebVPN 网关 · 启动中";
                 StopGatewayChild();
                 StartGatewayChild();
                 ShowBalloon("HFUT WebVPN 网关", "网关已重启。");
@@ -478,6 +495,46 @@ namespace HfutWebVpnGateway
             catch { }
         }
 
+        private void OpenGatewayLog()
+        {
+            try
+            {
+                if (!File.Exists(_gatewayLog))
+                {
+                    File.WriteAllText(_gatewayLog, "", new UTF8Encoding(false));
+                }
+                Process.Start("notepad.exe", _gatewayLog);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("无法打开日志文件：\n" + _gatewayLog + "\n" + ex.Message, "HFUT WebVPN 网关", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        private string GetRecentErrorSummary()
+        {
+            lock (_recentErrors)
+            {
+                if (_recentErrors.Count == 0) return "";
+                return string.Join(Environment.NewLine, _recentErrors.ToArray());
+            }
+        }
+
+        private void RecordErrorLine(string line)
+        {
+            if (string.IsNullOrEmpty(line)) return;
+            string trimmed = line.Trim();
+            if (trimmed.Length == 0) return;
+            lock (_recentErrors)
+            {
+                _recentErrors.Add(trimmed);
+                if (_recentErrors.Count > 6)
+                {
+                    _recentErrors.RemoveAt(0);
+                }
+            }
+        }
+
         private void StartGatewayChild()
         {
             if (_exiting) return;
@@ -485,6 +542,11 @@ namespace HfutWebVpnGateway
 
             try
             {
+                try
+                {
+                    if (File.Exists(_runtimePath)) File.Delete(_runtimePath);
+                }
+                catch { }
                 RotateLogIfNeeded();
                 lock (_logLock)
                 {
@@ -514,7 +576,11 @@ namespace HfutWebVpnGateway
                 Process proc = new Process();
                 proc.StartInfo = psi;
                 proc.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e) { WriteGatewayLog(e.Data); };
-                proc.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) { WriteGatewayLog(e.Data); };
+                proc.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                {
+                    WriteGatewayLog(e.Data);
+                    RecordErrorLine(e.Data);
+                };
                 proc.Start();
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
@@ -523,6 +589,8 @@ namespace HfutWebVpnGateway
             }
             catch (Exception ex)
             {
+                _startupFailed = true;
+                RecordErrorLine(ex.Message);
                 WriteTrayLog("start gateway failed: " + ex.Message);
                 ShowBalloon("HFUT WebVPN 网关", "启动失败：" + ex.Message);
             }
@@ -577,14 +645,30 @@ namespace HfutWebVpnGateway
                 _restartTimes.RemoveAll(delegate(DateTime t) { return (now - t).TotalSeconds > 60.0; });
                 if (_restartTimes.Count >= 5)
                 {
+                    _gatewayReady = false;
+                    _startupFailed = true;
+                    _statusItem.Text = "状态：启动失败（点菜单查看日志）";
+                    _notify.Text = "HFUT 网关 · 启动失败";
                     if (!_crashLimitNotified)
                     {
                         _crashLimitNotified = true;
-                        ShowBalloon("HFUT WebVPN 网关异常", "网关 1 分钟内连续退出多次，已暂停自动重启。请查看数据目录 logs\\gateway.log。");
+                        string errSummary = GetRecentErrorSummary();
+                        string msg = "网关 1 分钟内连续退出多次，已暂停自动重启。";
+                        if (!string.IsNullOrEmpty(errSummary))
+                        {
+                            if (errSummary.Length > 180) errSummary = errSummary.Substring(0, 180) + "…";
+                            msg += "\n" + errSummary;
+                        }
+                        else
+                        {
+                            msg += "请点击托盘菜单「打开网关日志」。";
+                        }
+                        ShowBalloon("HFUT WebVPN 网关启动失败", msg);
                     }
                 }
                 else
                 {
+                    _gatewayReady = false;
                     _restartTimes.Add(now);
                     StartGatewayChild();
                 }
@@ -616,6 +700,8 @@ namespace HfutWebVpnGateway
             Dictionary<string, object> status = HttpGetJson("http://127.0.0.1:" + port + "/__gateway/status", bearer, 3500);
             if (status == null) return false;
 
+            _gatewayReady = true;
+            _startupFailed = false;
             _lastPort = port;
             if (!string.IsNullOrEmpty(uiToken)) _lastUiToken = uiToken;
             if (!string.IsNullOrEmpty(apiKey)) _lastApiKey = apiKey;
@@ -689,14 +775,9 @@ namespace HfutWebVpnGateway
         {
             try
             {
-                if (_notify != null && _notify.ContextMenuStrip != null && _notify.ContextMenuStrip.IsHandleCreated)
+                if (_uiControl != null && _uiControl.IsHandleCreated && !_uiControl.IsDisposed)
                 {
-                    _notify.ContextMenuStrip.BeginInvoke(action);
-                }
-                else
-                {
-                    // Force handle creation on UI thread not guaranteed here; fallback via timer tick if needed.
-                    action();
+                    _uiControl.BeginInvoke(action);
                 }
             }
             catch { }
@@ -704,6 +785,29 @@ namespace HfutWebVpnGateway
 
         private void OpenConsole()
         {
+            if (!_gatewayReady && !PollOnce())
+            {
+                string summary = GetRecentErrorSummary();
+                if (_startupFailed)
+                {
+                    string text = "网关未能启动，无法打开控制台。";
+                    if (!string.IsNullOrEmpty(summary)) text += "\n\n最近错误：\n" + summary;
+                    text += "\n\n是否打开网关日志查看详情？";
+                    if (MessageBox.Show(text, "HFUT WebVPN 网关", MessageBoxButtons.YesNo, MessageBoxIcon.Error) == DialogResult.Yes)
+                    {
+                        OpenGatewayLog();
+                    }
+                }
+                else
+                {
+                    string text = "网关仍在启动中，请等待 2–3 秒后再试。\n\n如果长时间没有打开界面，可点击「是」查看网关日志。";
+                    if (MessageBox.Show(text, "HFUT WebVPN 网关", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                    {
+                        OpenGatewayLog();
+                    }
+                }
+                return;
+            }
             OpenConsoleFromDisk(_dataDir, _lastPort, _lastUiToken);
         }
 
@@ -873,6 +977,15 @@ namespace HfutWebVpnGateway
                 }
             }
             catch { }
+            try
+            {
+                if (_uiControl != null)
+                {
+                    _uiControl.Dispose();
+                    _uiControl = null;
+                }
+            }
+            catch { }
             try { SystemEvents.SessionEnding -= OnSessionEnding; } catch { }
         }
 
@@ -902,6 +1015,7 @@ namespace HfutWebVpnGateway
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = "GET";
+                req.Proxy = null;
                 req.Timeout = timeoutMs;
                 req.ReadWriteTimeout = timeoutMs;
                 req.Headers.Add("Authorization", "Bearer " + bearer);
@@ -925,6 +1039,7 @@ namespace HfutWebVpnGateway
                 byte[] body = Encoding.UTF8.GetBytes("{}");
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.Method = "POST";
+                req.Proxy = null;
                 req.ContentType = "application/json";
                 req.ContentLength = body.Length;
                 req.Timeout = timeoutMs;

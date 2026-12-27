@@ -478,3 +478,13 @@ test('Web 控制台、安全隔离、配置热更新、模型发现与测试对�
   assert.equal(cleared.config.webvpn.hasPassword, false)
   assert.equal(gateway.config.webvpn.password, '')
 })
+
+test('gateway.mjs 的所有本地相对 .mjs 导入都存在', () => {
+  const gatewaySrc = readFileSync(new URL('../gateway.mjs', import.meta.url), 'utf8')
+  const imports = [...gatewaySrc.matchAll(/from\s+['"](\.\/[^'"]+\.mjs)['"]/g)].map((m) => m[1])
+  assert.ok(imports.length > 0)
+  for (const rel of imports) {
+    const fileUrl = new URL(`../${rel.slice(2)}`, import.meta.url)
+    assert.equal(existsSync(fileUrl), true, `缺少本地模块文件：${rel}`)
+  }
+})
